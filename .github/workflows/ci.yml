@@ -18,3 +18,4 @@ jobs:
         with:
           persist-credentials: false
       - run: python3 -m unittest discover -s tools -v
+      - run: python3 tools/spec.py check

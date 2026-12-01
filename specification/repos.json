@@ -1,0 +1,96 @@
+{
+  "schema": "repos/v1",
+  "_comment": "`tcb` is true when the repository's code runs where it can reach protected data, so a change to it can change what is true of the service.",
+  "repos": [
+    {
+      "repository": "Dstack-TEE/private-ai-gateway",
+      "source": "public",
+      "tcb": true,
+      "role": "Gateway source. Releases tagged gateway-prod-* carry the gateway CVM's measurements."
+    },
+    {
+      "repository": "redpill-ai/private-ai-launcher",
+      "source": "public",
+      "tcb": true,
+      "role": "The measured image that clones the gateway at a pinned commit and builds it inside the CVM."
+    },
+    {
+      "repository": "Phala-Network/confidential-models",
+      "source": "public",
+      "tcb": true,
+      "role": "Compose templates of the model workloads, their signed releases and accepted lists."
+    },
+    {
+      "repository": "Phala-Network/sglang",
+      "source": "public",
+      "tcb": true,
+      "role": "Inference engine: a fork of SGLang with Phala's serving patches applied."
+    },
+    {
+      "repository": "Phala-Network/sglang-serving-patches",
+      "source": "public",
+      "tcb": true,
+      "role": "The ordered patch stack applied to SGLang for each version line."
+    },
+    {
+      "repository": "Phala-Network/phala-inference-guard",
+      "source": "public",
+      "tcb": true,
+      "role": "Runs beside the engine in each model CVM: serves the CVM's attestation, signs responses, admits requests."
+    },
+    {
+      "repository": "Phala-Network/cvm-log-collector",
+      "source": "public",
+      "tcb": true,
+      "role": "Collects a model CVM's logs and redacts credentials before they leave it."
+    },
+    {
+      "repository": "Phala-Network/pig-tail",
+      "source": "public",
+      "tcb": true,
+      "role": "Companion of phala-inference-guard in front of speech and OCR models."
+    },
+    {
+      "repository": "Phala-Network/kev",
+      "source": "public",
+      "tcb": true,
+      "role": "Runtime of the Kev decision models: a fork with Phala's image recipe."
+    },
+    {
+      "repository": "Dstack-TEE/dstack",
+      "source": "public",
+      "tcb": true,
+      "role": "The confidential VM runtime, guest agent and key management service."
+    },
+    {
+      "repository": "Dstack-TEE/meta-dstack",
+      "source": "public",
+      "tcb": true,
+      "role": "Reproducible build of the dstack OS image the CVMs boot."
+    },
+    {
+      "repository": "Dstack-TEE/dstack-examples",
+      "source": "public",
+      "tcb": true,
+      "role": "Source of dstack-ingress, which terminates TLS inside each CVM."
+    },
+    {
+      "repository": "Phala-Network/visibility",
+      "source": "public",
+      "tcb": false,
+      "role": "This trust model and the checks that compare it with what runs. It indexes evidence and holds none."
+    },
+    {
+      "repository": "control plane",
+      "source": "closed",
+      "tcb": false,
+      "role": "Authentication, routing, rate limits and billing. Receives no prompt or response: see gateway/control-plane-receives-no-content."
+    },
+    {
+      "repository": "account and billing backend",
+      "source": "closed",
+      "tcb": false,
+      "role": "Accounts, keys, payments and the model catalogue. Not on the request path."
+    }
+  ]
+}
