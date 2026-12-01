@@ -11,7 +11,7 @@ This repository is being built. What is here so far:
 ## Live comparison
 
 The gateway verifies each upstream CVM's TDX quote before it forwards a request and lists what it verified at
-`https://api.redpill.ai/v1/aci/sessions`, without authentication. `tools/live.py` reads that list and, for every
+`https://inference.phala.com/v1/aci/sessions`, without authentication. `tools/live.py` reads that list and, for every
 Phala CVM in it, looks up the attested compose hash in a clone of
 [confidential-models](https://github.com/Phala-Network/confidential-models):
 
