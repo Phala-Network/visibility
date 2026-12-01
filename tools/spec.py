@@ -64,6 +64,8 @@ def problems(claims, repos):
             found.append(f"repos.json: bad entry {repo.get('repository')}")
         elif repo["tcb"] and repo["source"] != "public":
             found.append(f"repos.json: {repo['repository']} can reach protected data but is not public")
+    if found:
+        return found  # the pages are rendered from valid data only
     for subject in subjects:
         page = SPEC / "contracts" / f"{subject}.md"
         if not page.exists() or page.read_text() != render(subject, claims):
