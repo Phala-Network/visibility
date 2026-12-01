@@ -32,7 +32,7 @@ from pathlib import Path
 
 SCHEMA = "live/v1"
 VERIFIER = "private-ai-verifier/phala-direct/v1"
-DEFAULT_GATEWAY = "https://api.redpill.ai"
+DEFAULT_GATEWAY = "https://inference.phala.com"
 FAILING = ("not-accepted", "unknown")
 
 
