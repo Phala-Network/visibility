@@ -1,0 +1,37 @@
+# visibility
+
+The trust model for Phala's confidential inference, and the checks that compare it with what is running.
+
+This repository is being built. What is here so far:
+
+| Path | Contents |
+| --- | --- |
+| `tools/live.py` | Compares the CVMs the gateway has verified with the releases `confidential-models` accepts. |
+
+## Live comparison
+
+The gateway verifies each upstream CVM's TDX quote before it forwards a request and lists what it verified at
+`https://api.redpill.ai/v1/aci/sessions`, without authentication. `tools/live.py` reads that list and, for every
+Phala CVM in it, looks up the attested compose hash in a clone of
+[confidential-models](https://github.com/Phala-Network/confidential-models):
+
+```sh
+git clone https://github.com/Phala-Network/confidential-models
+python3 tools/live.py --models confidential-models --out live.json
+```
+
+| Status | Meaning |
+| --- | --- |
+| `accepted` | The hash is the CVM's in a release that the workload's `accepted-releases.json` lists. |
+| `not-accepted` | The hash is the CVM's in a release that the list does not hold: revoked, or not accepted yet. |
+| `unknown` | The endpoint is a tracked CVM's, and no release of its workload renders that hash. |
+| `untracked` | The endpoint belongs to no workload in `confidential-models`. |
+
+The command exits 1 on any `not-accepted` or `unknown` session, and with `--strict` on any `untracked` one.
+
+Hashes are recomputed from the tagged source with that tag's own renderer, so the result does not depend on
+release assets. The session list is trusted as served: verify the gateway's own attestation
+(`/v1/aci/attestation`) first. A CVM the gateway currently has no session for is listed under `no_session`; this
+check says nothing about it.
+
+Python 3.12 or later, no packages.
