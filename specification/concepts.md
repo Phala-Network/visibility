@@ -21,7 +21,7 @@ whose source renders, byte for byte, to the app-compose of each CVM of one workl
 signed by the workflow that produced them, at that tag.
 
 **A signature says "published", not "current".** A release stays signed forever. Which releases stand now is a
-separate, signed list per workload, `accepted-releases.json`. Removing a release from it revokes it.
+separate, signed list, `accepted-releases.json`. Removing a release from it revokes it.
 
 **A workload is not a model.** One compose template is a *workload*. It can serve several models and run on
 several CVMs, and each CVM has its own compose hash because its name and identifiers are part of the document.

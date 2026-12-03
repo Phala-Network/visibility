@@ -35,19 +35,20 @@ The workflows reference third-party actions by commit, not by a tag that can mov
 
 ## `supply-chain/accepted-list`
 
-Which releases of a workload stand is a list signed on the main branch, and its version rises by exactly one with every change.
+Which releases stand is one list signed on the main branch. It states the compose hash of every accepted release, and its sequence rises by exactly one with every change.
 
 **Level:** `cryptographic`. Checkable from quotes, signatures and hashes.
 
 **Evidence**
 
-- https://github.com/Phala-Network/confidential-models: workloads/WORKLOAD/accepted-releases.json and its attestation
+- https://github.com/Phala-Network/confidential-models: accepted-releases.json at the root, and its attestation
 - https://github.com/Phala-Network/confidential-models/blob/main/tools/accepted.py
 
 **Check**
 
-1. `gh attestation verify workloads/WORKLOAD/accepted-releases.json -R Phala-Network/confidential-models --cert-identity https://github.com/Phala-Network/confidential-models/.github/workflows/accepted-releases.yml@refs/heads/main --deny-self-hosted-runners`. Exit status 0 means verified.
-2. Keep the highest version you have seen and refuse a lower one.
+1. `gh attestation verify accepted-releases.json -R Phala-Network/confidential-models --cert-identity https://github.com/Phala-Network/confidential-models/.github/workflows/accepted-releases.yml@refs/heads/main --deny-self-hosted-runners`. Exit status 0 means verified.
+2. `python3 tools/accepted.py check` in a clone with its tags recomputes every compose hash in the list from the tagged source.
+3. Keep the highest sequence you have seen and refuse a lower one.
 
 **Limits**
 
