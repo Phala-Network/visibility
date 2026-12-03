@@ -70,6 +70,7 @@ the page lists them all and each can be read as it was.""")
 LEVEL_HEADING = {"cryptographic": "Checkable from hardware evidence and signatures",
                  "source": "Checkable by reading source at a pinned version",
                  "declared": "Stated by Phala; not checkable from outside today"}
+LEVEL_SHORT = {"cryptographic": "checkable", "source": "by reading source", "declared": "on trust"}
 VERDICT = {"match": ("accepted", "runs an accepted release"), "differs": ("unknown", "does not run an accepted release"),
            "absent": ("unknown", "no session at the gateway"), "unobserved": ("untracked", "not observed in this build")}
 STATUS_TEXT = {
@@ -450,10 +451,10 @@ button.primary{background:var(--lime);border-color:var(--lime);color:#101310;fon
 .chain>li::before{content:"";position:absolute;left:-10px;top:1px;width:14px;height:14px;border-radius:50%;background:var(--card);border:2px solid var(--muted)}
 .chain>li.ok::before{border-color:var(--ok);background:var(--ok)}.chain>li.bad::before{border-color:var(--bad);background:var(--bad)}.chain>li.part::before{border-color:var(--warn)}
 .chain h4{font-size:15px;margin:0 0 2px;letter-spacing:0;text-transform:none;color:var(--fg)}.chain p{margin:2px 0;font-size:14px}.chain .how{color:var(--muted);font-size:13px}
-.chain table{margin-top:6px;font-size:13px}.cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:14px;margin:14px 0 0}
+.chain table{margin-top:6px;font-size:13px}.cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:14px;margin:14px 0 0}
 .col{background:var(--card);border:1px solid var(--line);border-radius:6px;border-top:4px solid var(--muted);padding:14px 16px}
 .col.cryptographic{border-top-color:var(--ok)}.col.source{border-top-color:var(--info)}.col.declared{border-top-color:var(--warn)}
-.col.cryptographic,.col.source,.col.declared{color:var(--fg)}.col h3{font-size:15px;margin:0}.col .n{font-size:26px;font-weight:700;line-height:1.1}
+.col.cryptographic,.col.source,.col.declared{color:var(--fg)}.col h3{font-size:15px;margin:2px 0 0;font-weight:500}.col .n{font-size:30px;font-weight:700;line-height:1.1}.card.rows{padding:0}
 .col.cryptographic .n{color:var(--ok)}.col.source .n{color:var(--info)}.col.declared .n{color:var(--warn)}.col>p{font-size:13px;color:var(--muted);margin:4px 0 10px}
 .col a{display:block;padding:8px 0;border-top:1px solid var(--line);text-decoration:none;color:inherit;font-size:14px}.col a:hover{color:var(--info)}
 .col a code.id{display:block;color:var(--muted);font-size:12px}
@@ -523,6 +524,10 @@ def summary(text):
     return ""
 
 
+def first_sentence(text):
+    return re.match(r".*?[.!?](?=\s|$)", text, flags=re.S).group(0) if re.search(r"[.!?](\s|$)", text) else text
+
+
 def sheet(name, title, body):
     return (f'<dialog id="{name}"><div class="head"><b>{html.escape(title)}</b>'
             f'<form method="dialog"><button>Close</button></form></div><div class="content">{body}</div></dialog>')
@@ -566,7 +571,7 @@ def revision_summary(files, before):
     prose = sorted(name for name in files.keys() | before.keys()
                    if name.endswith(".md") and "/" not in name and files.get(name) != before.get(name))
     if prose:
-        out.append("Background text changed: " + ", ".join(name.removesuffix(".md") for name in prose) + ".")
+        out.append("Background text changed: " + ", ".join("overview" if name == "README.md" else name.removesuffix(".md") for name in prose) + ".")
     drawings = {name for name in files.keys() | before.keys() if name.startswith(("flowcharts/", "flows.json")) and files.get(name) != before.get(name)}
     if drawings:
         out.append("Diagrams changed.")
@@ -593,7 +598,7 @@ def changes_html(revisions, current, base):
     return f'<ol class="changes">{"".join(shown)}</ol>{more}'
 
 
-def chain_html(chain, gateway, base):
+def chain_html(chain, gateway, base, unfolded=True):
     """One tracked CVM as a chain of evidence, from the model name down to the source of its images."""
     kind, verdict = VERDICT[chain["verdict"]]
     release = chain["release"]
@@ -648,7 +653,7 @@ def chain_html(chain, gateway, base):
     items = "".join(f'<li class="{state}"><h4>{html.escape(title)}</h4><p>{text}</p>' + (f'<p class="how">Check: {how}</p>' if how else "") + "</li>"
                     for state, title, text, how in steps)
     task = html.escape(task_markdown(chain, gateway), quote=False)
-    return (f'<details class="card run" id="run-{html.escape(key)}" open><summary><b>{html.escape(", ".join(chain["models"]))}</b>'
+    return (f'<details class="card run" id="run-{html.escape(key)}"{" open" if unfolded else ""}><summary><b>{html.escape(", ".join(chain["models"]))}</b>'
             f'<span class="status {kind}">{verdict}</span><span class="where">{html.escape(chain["domains"][0])} · CVM {html.escape(chain["cvm"])}</span></summary>'
             f'<ol class="chain">{items}</ol><p><button type="button" data-copy="task-{html.escape(key)}">Copy this check for your agent</button> '
             f'<a href="{base}tasks/{html.escape(key)}.md">tasks/{html.escape(key)}.md</a></p>'
@@ -659,7 +664,7 @@ def running_html(release_document, live_result, base):
     """Step "what is running now": a chain per tracked CVM, then what the gateway serves that is not tracked yet."""
     gateway = (live_result or {}).get("gateway", live.DEFAULT_GATEWAY)
     found = chains(release_document, live_result)
-    parts = [chain_html(chain, gateway, base) for chain in found]
+    parts = [chain_html(chain, gateway, base, unfolded=len(found) <= 2 or chain["verdict"] != "match") for chain in found]
     if not parts:
         parts.append('<div class="card"><p class="note">No release data is included in this build.</p></div>')
     if live_result:
@@ -695,18 +700,20 @@ def page(files, revision, revisions, base="", release_document=None, live_result
                + "".join(f'<button type="button" data-copy="task-{html.escape(c["workload"])}-{html.escape(c["cvm"])}">'
                          f'Copy the check for {html.escape(", ".join(c["models"]))}</button>' for c in found) + "</div>")
 
-    # 2. what can be checked, and what is taken on trust
+    # 2. what can be checked, and what is taken on trust: three numbers, then the claims by subject
+    tiles = "".join(f'<div class="col {level}"><div class="n">{sum(c["level"] == level for c in claims["claims"])}</div>'
+                    f'<h3>{html.escape(LEVEL_HEADING[level])}</h3></div>' for level in spec.LEVELS)
+    subjects = []
     for subject, info in claims["subjects"].items():
         mine = [c for c in claims["claims"] if c["id"].split("/")[0] == subject]
+        counts = " ".join(f'<span class="level {level}">{sum(c["level"] == level for c in mine)} {LEVEL_SHORT[level]}</span>'
+                          for level in spec.LEVELS if any(c["level"] == level for c in mine))
+        legend = "".join(f'<li><span class="level {level}">{level}</span> {html.escape(LEVEL_HEADING[level])}</li>' for level in spec.LEVELS)
         sheets.append(sheet(f"contract-{subject}", info["title"],
-                            f'<h2>{html.escape(info["title"])}</h2><p>{rich(info["intro"])}</p>' + "".join(claim_html(c) for c in mine)))
-    subject_links = " · ".join(f'<a href="#contract-{subject}">{html.escape(info["title"])}</a>' for subject, info in claims["subjects"].items())
-    columns = []
-    for level in spec.LEVELS:
-        mine = [c for c in claims["claims"] if c["level"] == level]
-        links = "".join(f'<a href="#{html.escape(c["id"])}"><code class="id">{html.escape(c["id"])}</code>{rich_plain(c["claim"])}</a>' for c in mine)
-        columns.append(f'<div class="col {level}"><div class="n">{len(mine)}</div><h3>{html.escape(LEVEL_HEADING[level])}</h3>'
-                       f'<p>{html.escape(spec.LEVEL_TEXT[level])}</p>{links}</div>')
+                            f'<h2>{html.escape(info["title"])}</h2><p>{rich(info["intro"])}</p><ul class="legend">{legend}</ul>'
+                            + "".join(claim_html(c) for c in mine)))
+        subjects.append(f'<a class="row" href="#contract-{subject}"><h3>{html.escape(info["title"])}</h3>'
+                        f'<p>{rich_plain(first_sentence(info["intro"]))}<span class="counts">{counts}</span></p></a>')
 
     # reference: how it works
     found_flows = flows(files)
@@ -729,7 +736,7 @@ def page(files, revision, revisions, base="", release_document=None, live_result
     for name, text in documents(files):
         stem = name.removesuffix(".md")
         title = DOC_TITLES.get(name) or (re.search(r"^#\s+(.+)$", text, re.M) or [None, stem])[1]
-        body = md.to_html(re.sub(r"\A\s*#\s+.*\n", f"# {title}\n", text, count=1), spec_link, shift=1)
+        body = md.to_html(re.sub(r"\A\s*#\s+.*\n", f"# {title}\n", text, count=1), spec_link, shift=1, prefix=f"{stem}-")
         sheets.append(sheet(f"doc-{stem}", title, f'<div class="doc">{body}</div>'))
         background.append(f'<a class="row" href="#doc-{stem}"><h3>{html.escape(title)}</h3><p>{unlinked(summary(text))}</p></a>')
 
@@ -793,9 +800,9 @@ has accepted, and what the gateway reports right now. Ask it to run the checks a
 {step_running}
 
 <div class="step" id="claims"><span class="n">{2 if latest else 1}</span><div><h2>What you can check, and what you must take on trust</h2>
-<p>Every claim, sorted by how far it can be checked. The last column is what still rests on Phala's word.</p></div></div>
-<div class="cols">{"".join(columns)}</div>
-<p class="bysubject">The same claims by subject: {subject_links}</p>
+<p>{len(claims["claims"])} claims. Each says how far it can be checked; open a subject to read them with their evidence and steps.</p></div></div>
+<div class="cols">{tiles}</div>
+<div class="card rows">{"".join(subjects)}</div>
 
 <div class="step" id="changes"><span class="n">{3 if latest else 2}</span><div><h2>What changed, and when</h2>
 <p>Every change to the claims, repositories or text is a revision. Each can be read as it was.</p></div></div>
