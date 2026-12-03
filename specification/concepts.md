@@ -2,7 +2,7 @@
 
 **A request crosses two attested workloads.** A client connects to the gateway, which runs in a confidential
 VM. The gateway forwards to a model workload, which runs in another. Each is a dstack CVM on Intel TDX; model
-workloads also use NVIDIA confidential GPUs.
+workloads that need GPUs also use NVIDIA confidential GPUs.
 
 **The client checks the first hop; the gateway checks the second.** The client verifies the gateway's TDX quote
 and binds its connection to it. Before forwarding, the gateway's measured code verifies the model workload's

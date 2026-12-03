@@ -13,12 +13,12 @@ A tracked CVM boots the dstack OS image its release names, a production (non-dev
 **Evidence**
 
 - `os` in measurements.json
-- `os_image_hash`, `os_image_version`, `os_known_good` of the session at /v1/aci/sessions
-- <https://github.com/Dstack-TEE/meta-dstack>
+- `claims.extra.os_image_hash`, `claims.extra.os_image_version` and `claims.os_known_good` of the session at /v1/aci/sessions
+- https://github.com/Dstack-TEE/meta-dstack
 
 **Check**
 
-1. Compare the session's os_image_hash with the release's.
+1. Compare the session's `claims.extra.os_image_hash` with `os.os_image_hash` in the release's measurements.json.
 
 **Limits**
 
@@ -32,7 +32,7 @@ The CVM's platform TCB was up to date when the gateway verified it, and the TD i
 
 **Evidence**
 
-- `tcb_up_to_date`, `tcb_status`, `tdx_debug_mode` of the session
+- `claims.tcb_up_to_date`, `claims.extra.tcb_status` and `claims.extra.tdx_debug_mode` of the session
 
 **Check**
 
@@ -50,8 +50,10 @@ A tracked CVM gets its keys from Phala's dstack key management service, identifi
 
 **Evidence**
 
-- `kms` in measurements.json
+- `kms` in measurements.json, when the workload's compose names a key provider
+- `claims.extra.kms_root_ca_public_key` of the session at /v1/aci/sessions
 
 **Limits**
 
 - The service is operated by Phala and is not decentralised. How it is run is Phala's statement.
+- A workload whose compose names no key provider has null there; the key service is then identified only by what the gateway reports.

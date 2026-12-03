@@ -2,7 +2,7 @@
 
 <!-- Generated from ../claims.json by tools/spec.py. Edit the data, not this page. -->
 
-A model workload is the second hop: a confidential VM that runs an inference engine and its supporting containers from one Docker Compose file. The source of those files, and the releases that tie a compose hash to source, are in <https://github.com/Phala-Network/confidential-models>.
+A model workload is the second hop: a confidential VM that runs an inference engine and its supporting containers from one Docker Compose file. The source of those files, and the releases that tie a compose hash to source, are in https://github.com/Phala-Network/confidential-models.
 
 ## `workload/compose-in-accepted-release`
 
@@ -12,19 +12,20 @@ The compose hash the gateway verified for a tracked CVM is the hash that an acce
 
 **Evidence**
 
-- <https://inference.phala.com/v1/aci/sessions> (compose_hash, endpoint)
-- <https://github.com/Phala-Network/confidential-models> tags and accepted-releases.json
+- https://inference.phala.com/v1/aci/sessions: each session's `endpoint` (an https:// origin) and `claims.extra.compose_hash`
+- https://github.com/Phala-Network/confidential-models tags and accepted-releases.json
 
 **Check**
 
 1. Verify gateway/measured-compose, so that the session list is the attested gateway's.
-2. Find the sessions whose endpoint is one of the workload's domains.
-3. At each accepted tag, run `python3 tools/render.py hash <workload>` and compare. tools/live.py in this repository does this for every workload.
+2. Find the sessions whose `endpoint` is https:// followed by one of the workload's domains, and read `claims.extra.compose_hash`.
+3. At each accepted tag, run `python3 tools/render.py hash WORKLOAD` and compare. tools/live.py in this repository does this for every workload.
 
 **Limits**
 
 - The CVM's quote is verified by the gateway, not by you: a model workload does not serve its attestation without a credential.
 - Covers CVMs the gateway has a session with at the time you look.
+- `compose_hash_verified` in a session means the hash was verified to be the one in the CVM's quote. It does not mean the hash is an accepted one.
 
 ## `workload/hash-reproducible`
 
@@ -34,12 +35,12 @@ A release's compose hashes can be recomputed from its tagged source with the Pyt
 
 **Evidence**
 
-- <https://github.com/Phala-Network/confidential-models> at the release tag: workloads/<workload>/, pre-launch/, tools/render.py
+- https://github.com/Phala-Network/confidential-models at the release tag: workloads/WORKLOAD/, pre-launch/, tools/render.py
 
 **Check**
 
 1. Clone at the tag.
-2. `python3 tools/render.py render <workload> --out out` and `sha256sum out/<workload>/app-compose.*.json`.
+2. `python3 tools/render.py render WORKLOAD --out out`, then the SHA-256 of each out/WORKLOAD/app-compose.*.json (`sha256sum`, or `shasum -a 256` on macOS).
 3. Compare with the release's measurements.json.
 
 ## `workload/release-signed`
@@ -51,11 +52,11 @@ A release's files were produced by the release workflow at that tag, on a GitHub
 **Evidence**
 
 - Release assets and their attestations
-- <https://github.com/Phala-Network/confidential-models/blob/main/.github/workflows/release-publish.yml>
+- https://github.com/Phala-Network/confidential-models/blob/main/.github/workflows/release-publish.yml
 
 **Check**
 
-1. `gh attestation verify measurements.json -R Phala-Network/confidential-models --cert-identity-regex '^<https://github.com/Phala-Network/confidential-models/\.github/workflows/release-publish\.yml@refs/tags/<workload>/'> --deny-self-hosted-runners`
+1. `gh attestation verify measurements.json -R Phala-Network/confidential-models --cert-identity https://github.com/Phala-Network/confidential-models/.github/workflows/release-publish.yml@refs/tags/TAG --deny-self-hosted-runners`, with TAG the release tag, such as all-minilm-l6-v2/2026-12-03. Exit status 0 means verified; add `--format json` to see who signed.
 
 **Limits**
 
@@ -70,13 +71,13 @@ Each tracked CVM's measured settings have secure time on, logs not public, attes
 
 **Evidence**
 
-- app-compose.<cvm>.json of the release
-- <https://github.com/Phala-Network/confidential-models/blob/main/tools/policy.json>
+- app-compose.CVM.json of the release
+- https://github.com/Phala-Network/confidential-models/blob/main/tools/policy.json
 
 **Check**
 
-1. Read the fields in app-compose.<cvm>.json, whose SHA-256 is the compose hash.
-2. `python3 tools/render.py check <workload>` at the tag applies the same rules.
+1. Read the fields in app-compose.CVM.json, whose SHA-256 is the compose hash.
+2. `python3 tools/render.py check WORKLOAD` at the tag applies the same rules.
 
 **Limits**
 
@@ -90,11 +91,11 @@ Every container image a tracked CVM runs is named by sha256 digest in its measur
 
 **Evidence**
 
-- docker-compose.<cvm>.yaml and measurements.json of the release
+- docker-compose.CVM.yaml and measurements.json of the release
 
 **Check**
 
-1. Read `images` in measurements.json, or the `image:` lines of the compose.
+1. Read `images` in measurements.json. In the compose, the digests are on the lines that define each image (the `x-...-image` anchors that the `image:` lines refer to).
 
 **Limits**
 
@@ -109,30 +110,32 @@ For each image, a release records either a build attestation that was verified, 
 **Evidence**
 
 - `images[].provenance` in measurements.json
-- <https://github.com/Phala-Network/confidential-models/blob/main/tools/policy.json>
+- https://github.com/Phala-Network/confidential-models/blob/main/tools/policy.json
 
 **Check**
 
-1. For an image with a recorded provenance: `gh attestation verify oci://<repository>@<digest> -R <recorded repository> --deny-self-hosted-runners`.
+1. For an image with a recorded provenance: `gh attestation verify oci://REPOSITORY@DIGEST -R RECORDED_REPOSITORY --deny-self-hosted-runners`, with the three values from that image's entry.
 
 **Limits**
 
-- A null entry means no attestation was verified, not that the image is suspect.
-- Upstream images whose publishers attest in other ways (haproxy, alloy) are not checked.
+- A null entry is a third-party image: no attestation was verified, which does not mean the image is suspect.
+- A release cannot be made with an image Phala or dstack builds unless its attestation verifies.
 
 ## `workload/phala-images-from-public-source`
 
-The images Phala builds (sglang, phala-inference-guard, cvm-log-collector) are built from the public source commits their releases name.
+The images Phala builds (sglang, phala-inference-guard, pig-tail, cvm-log-collector, kev) are built from the public source commits their releases name.
 
 **Level:** `declared`. Not checkable from outside today. Phala's statement.
 
 **Evidence**
 
 - Each image repository's release notes
+- Each repository's image workflow, which builds at a release tag and attests the digest
 
 **Limits**
 
-- These images are built and pushed by hand, so there is nothing to verify beyond the release notes. Each repository has an open proposal to build in CI and attest; when one lands, that image's provenance entry stops being null and this claim narrows.
+- The image workflows build and attest in CI from the next release of each repository on. Images published before that were built and pushed by hand and carry no attestation.
+- No tracked workload uses one of these images yet. When one does, its release records the verified attestation and this claim is covered by workload/image-provenance.
 
 ## `workload/weights-revision`
 
@@ -155,13 +158,13 @@ A tracked CVM downloads model weights at the Hugging Face revision its measured 
 
 ## `workload/gpu-evidence`
 
-The gateway accepted NVIDIA attestation evidence for the CVM's GPU, bound to the same nonce as the CPU quote.
+For a CVM with GPUs, the gateway accepted NVIDIA attestation evidence for them, bound to the same nonce as the CPU quote.
 
 **Level:** `cryptographic`. Checkable from quotes, signatures and hashes.
 
 **Evidence**
 
-- `gpu_attested` and `gpu_*` fields of the session at /v1/aci/sessions
+- `claims.gpu_attested` and the `gpu_*` and `num_gpus` fields under `claims.extra` of the session at /v1/aci/sessions
 
 **Check**
 
@@ -170,3 +173,4 @@ The gateway accepted NVIDIA attestation evidence for the CVM's GPU, bound to the
 **Limits**
 
 - In the gateway's words, this does not authenticate GPU identity or bind the GPU to the serving CPU TEE.
+- A workload that runs on CPU only has `num_gpus` 0 and no GPU evidence; this claim does not apply to it.
