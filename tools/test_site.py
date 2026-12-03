@@ -51,11 +51,14 @@ class Build(unittest.TestCase):
             claims = json.loads((out / "claims.json").read_text())
             for claim in claims["claims"]:
                 self.assertIn(f'id="{claim["id"]}"', page)
+            for subject in claims["subjects"]:
+                self.assertIn(f'href="#contract-{subject}"', page)
+                self.assertIn(f'<dialog id="contract-{subject}">', page)
             self.assertIn("demo/&lt;model&gt;", page)
             self.assertIn("demo/usw9-bb", page)
             self.assertNotIn("<script src", page)
             self.assertIn("<title>drawn</title>", page)
-            self.assertIn("Not a committed revision", page)
+            self.assertIn("Uncommitted changes", page)
 
     def test_a_build_without_live_data_says_so(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -84,18 +87,45 @@ class Build(unittest.TestCase):
                 self.assertIn(site.html.escape(repo["repository"]), page)
             self.assertIn("gateway/measured-compose", (out / "repo" / "Dstack-TEE--private-ai-gateway.html").read_text())
 
+    def test_repository_releases_show_on_the_index_and_the_repository_page(self):
+        found = {"schema": "repo-releases/v1", "fetched_at": "2026-12-03T00:00:00Z", "repos": {"Phala-Network/sglang": [
+            {"tag": "phala-v9", "commit": "c" * 40, "published_at": "2026-12-01T00:00:00Z", "url": "https://example.com/r"},
+            {"tag": "phala-v8", "commit": None, "published_at": None, "url": "https://example.com/q"}]}}
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "repo-releases.json"
+            path.write_text(json.dumps(found))
+            names, out = self.build(tmp, repo_releases_path=path)
+            self.assertIn("repo-releases.json", names)
+            self.assertIn("phala-v9 · Dec 1, 2026", (out / "index.html").read_text())
+            page = (out / "repo" / "Phala-Network--sglang.html").read_text()
+            self.assertIn("phala-v8", page)
+            self.assertIn("cccccccc", page)
+
+    def test_nothing_that_is_a_link_holds_another_link(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            _, out = self.build(tmp)
+            page = (out / "index.html").read_text()
+            for row in site.re.findall(r'<a class="(?:row|repo|chip)".*?</a>', page, flags=site.re.S):
+                self.assertEqual(row.count("<a "), 1, row[:120])
+
+    def test_a_repository_is_found_by_its_full_or_its_distinctive_short_name(self):
+        self.assertTrue(site.mentions("Phala-Network/pig-tail", "runs pig-tail beside it"))
+        self.assertTrue(site.mentions("Dstack-TEE/dstack", "see Dstack-TEE/dstack."))
+        self.assertFalse(site.mentions("Dstack-TEE/dstack", "a dstack CVM"))
+        self.assertFalse(site.mentions("Phala-Network/kev", "Phala-Network/kev-other"))
+
 
 class Revisions(unittest.TestCase):
     def test_each_past_revision_is_a_page_and_the_latest_is_the_site_root(self):
         files = site.working_files()
         older = dict(files, **{"concepts.md": "# Concepts\n\nAn earlier wording.\n"})
-        older.pop("flowcharts/request.dot")
+        older.pop("flowcharts/1-request.dot")
         history = [revision("aaaaaaaaaaaa", files, "Newest", event="release demo/2026-12-01"), revision("bbbbbbbbbbbb", older, "Older")]
         with tempfile.TemporaryDirectory() as tmp:
             site.build(tmp, revisions=history, dot=fake_dot)
             out = Path(tmp)
             latest = (out / "index.html").read_text()
-            self.assertIn("Revision <code>aaaaaaaaaaaa</code>", latest)
+            self.assertIn("Current revision · aaaaaaaaaaaa", latest)
             self.assertIn("release demo/2026-12-01", latest)
             self.assertIn('href="r/bbbbbbbbbbbb/"', latest)
             self.assertFalse((out / "r" / "aaaaaaaaaaaa").exists())
@@ -103,6 +133,7 @@ class Revisions(unittest.TestCase):
             self.assertIn("An earlier wording.", past)
             self.assertIn("You are reading a past revision", past)
             self.assertNotIn('id="live"', past)
+            self.assertIn("Past revision · bbbbbbbbbbbb", past)
             self.assertIn("An earlier wording.", (out / "r" / "bbbbbbbbbbbb" / "page.md").read_text())
             listed = json.loads((out / "revisions.json").read_text())["revisions"]
             self.assertEqual([entry["page"] for entry in listed], ["page.md", "r/bbbbbbbbbbbb/page.md"])
@@ -112,7 +143,7 @@ class Revisions(unittest.TestCase):
         history = [revision("aaaaaaaaaaaa", dict(files, **{"data.md": "# Data\n\nOld.\n"}))]
         with tempfile.TemporaryDirectory() as tmp:
             site.build(tmp, revisions=history, dot=fake_dot)
-            self.assertIn("Not a committed revision", (Path(tmp) / "index.html").read_text())
+            self.assertIn("Uncommitted changes", (Path(tmp) / "index.html").read_text())
             self.assertTrue((Path(tmp) / "r" / "aaaaaaaaaaaa" / "index.html").exists())
 
     def test_history_reads_the_commits_that_changed_the_specification(self):
@@ -135,7 +166,7 @@ class Markdown(unittest.TestCase):
 
     def test_links_between_specification_files_point_into_the_page(self):
         got = site.md.inline("[a](contracts/boundary.md) [b](data.md) [c](https://example.com/x)", site.spec_link)
-        self.assertEqual(got, '<a href="#boundary">a</a> <a href="#doc-data">b</a> <a href="https://example.com/x">c</a>')
+        self.assertEqual(got, '<a href="#contract-boundary">a</a> <a href="#doc-data">b</a> <a href="https://example.com/x">c</a>')
 
 
 if __name__ == "__main__":

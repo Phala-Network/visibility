@@ -39,7 +39,7 @@ class Rules(unittest.TestCase):
 
     def test_code_that_reaches_protected_data_must_be_public(self):
         repos = copy.deepcopy(REPOS)
-        repos["repos"].append({"repository": "x/y", "source": "closed", "tcb": True, "role": "r"})
+        repos["repos"].append({"repository": "x/y", "group": "g", "source": "closed", "tcb": True, "role": "r"})
         self.assertTrue(any("not public" in p for p in spec.problems(CLAIMS, repos)))
 
 

@@ -1,8 +1,14 @@
 # Flowcharts
 
-Each file is a Graphviz graph of one path through the service. A box that names a repository is that
-repository's code at a pinned version; an edge is a relationship a claim describes.
+Each file is a Graphviz graph of one path through the service, read in the order of the file names. Its
+leading comment is "<title>: <what it shows>". A node or cluster carries one `class`:
 
-- `request.dot`: how one request is served, and who verifies whom.
-- `release.dot`: from source to an accepted release.
-- `check.dot`: how a running CVM is tied back to an accepted release.
+- `repo`: a repository's code at a pinned version
+- `cvm`: an attested confidential VM
+- `private`: something Phala operates that is not attested
+- `evidence`: a release artifact, signature, quote or published record
+- `step`: a build, release or run step
+- `input`: a party outside Phala
+- `group`: a plain grouping
+
+A dashed edge with class `optional` is a path that carries no protected data or that anyone may take.
