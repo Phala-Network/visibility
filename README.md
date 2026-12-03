@@ -5,8 +5,9 @@ The claims Phala makes about its confidential inference, and the checks that com
 | Path | Contents |
 | --- | --- |
 | [`specification/`](specification/README.md) | The claims: what is stated, at which level it can be checked, with what evidence and how. |
-| `tools/spec.py` | Validates the model's data and generates its contract pages. |
+| `tools/spec.py` | Validates the claims' data and generates their contract pages. |
 | `tools/live.py` | Compares the CVMs the gateway has verified with the releases `confidential-models` accepts. |
+| `tools/site.py` | Builds the static site: one page for people, and `claims.json`, `releases.json`, `live.json`, `repos.json` and `llms.txt` for programs. |
 
 Start with [specification/README.md](specification/README.md).
 
