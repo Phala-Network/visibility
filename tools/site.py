@@ -41,6 +41,7 @@ import spec
 MODELS_URL = "https://github.com/Phala-Network/confidential-models"
 SELF_URL = "https://github.com/Phala-Network/visibility"
 ROOT = Path(__file__).resolve().parent.parent
+LOGO = (Path(__file__).resolve().parent / "logo.svg").read_text().strip()
 TITLE = "Check what Phala's confidential inference runs"
 LEAD = ("Do not take this page's word for anything. Every statement here names its evidence and the steps to check it, "
         "and every value can be recomputed from the sources it links.")
@@ -369,12 +370,13 @@ def releases_html(document):
 
 
 CSS = """
-:root{--bg:#f7f7f5;--fg:#16211f;--muted:#5d6b68;--line:#dfe3e1;--card:#fff;--band:#eef1f0;--ok:#1a7f4b;--bad:#b3261e;--warn:#8a5a00;--info:#2f5d9b}
-@media(prefers-color-scheme:dark){:root{--bg:#121514;--fg:#e7ebea;--muted:#96a3a0;--line:#2a302e;--card:#191d1c;--band:#1f2423;--ok:#5cc48d;--bad:#f0857d;--warn:#e0b25a;--info:#8fb2e8}}
-*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.55 system-ui,-apple-system,"Segoe UI",sans-serif}
+:root{--bg:#f7f8f3;--fg:#101310;--muted:#5c6059;--line:#d8d6cc;--card:#fbfcf8;--band:#eef0e7;--lime:#c5ff2e;--ok:#5f8700;--bad:#c81e1e;--warn:#946200;--info:#4a5fb5;
+--head:"ABCArizonaFlare",Georgia,"Times New Roman",serif;--body:"ABCDiatype",system-ui,-apple-system,"Segoe UI",Arial,sans-serif}
+@media(prefers-color-scheme:dark){:root{--bg:#070908;--fg:#f7f8f3;--muted:#a0a59b;--line:#262b25;--card:#101310;--band:#161a16;--ok:#c5ff2e;--bad:#ff7a70;--warn:#f0c24b;--info:#aabbff}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.55 var(--body)}h1,h2,.brand{font-family:var(--head);font-weight:500;letter-spacing:-.01em}
 a{color:var(--info)}code{font:13px/1.4 ui-monospace,SFMono-Regular,Menlo,monospace;overflow-wrap:anywhere}p{margin:8px 0}
 .bar{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:12px 28px;background:var(--card);border-bottom:1px solid var(--line)}
-.brand{font-weight:700;font-size:18px;color:var(--fg);text-decoration:none}.brand span{font-weight:400;color:var(--muted);margin-left:8px;font-size:14px}
+.brand{display:flex;align-items:center;gap:12px;color:var(--fg);text-decoration:none}.brand svg{display:block}.brand span{font-family:var(--body);color:var(--muted);font-size:14px;padding-left:12px;border-left:1px solid var(--line)}
 main{max-width:1240px;margin:0 auto;padding:32px 28px 80px}main.narrow{max-width:860px}
 button{font:inherit;font-size:14px;color:var(--fg);background:var(--card);border:1px solid var(--line);border-radius:4px;padding:7px 14px;cursor:pointer;white-space:nowrap}
 button:hover{border-color:var(--muted)}
@@ -399,7 +401,7 @@ button:hover{border-color:var(--muted)}
 .sw.repo{border-color:var(--info);background:color-mix(in srgb,var(--info) 12%,transparent)}.sw.cvm{border-color:var(--ok);border-radius:0}
 .sw.private{border-color:var(--muted);border-style:dashed}.sw.evidence{border-color:var(--warn);background:color-mix(in srgb,var(--warn) 12%,transparent)}
 .sw.input{border-color:var(--muted)}.sw.optional{border:0;border-top:1.5px dashed var(--fg);height:0}
-svg text{font-family:system-ui,-apple-system,"Segoe UI",sans-serif}
+.svg svg text{font-family:var(--body)}
 .node.repo path{stroke:var(--info);fill:color-mix(in srgb,var(--info) 12%,transparent)}.cluster.cvm polygon{stroke:var(--ok)}
 .node.private path{stroke:var(--muted);stroke-dasharray:5 3}.node.evidence path{stroke:var(--warn);fill:color-mix(in srgb,var(--warn) 12%,transparent)}
 .node.input path{stroke:var(--muted)}.cluster.group polygon{stroke:var(--line)}
@@ -428,10 +430,10 @@ dialog h4{font-size:12px;letter-spacing:.06em;text-transform:uppercase;color:var
 .timeline .now{border-left:2px solid var(--ok);margin-left:-2px}.timeline .meta{color:var(--muted);font-size:13px}
 .rels{list-style:none;padding:0;margin:0}.rels li{display:flex;gap:16px;align-items:baseline;padding:9px 20px;border-top:1px solid var(--line);margin:0}.rels li:first-child{border-top:0}
 .rels .tag{font-weight:600;min-width:150px}.rels .when{margin-left:auto;color:var(--muted);font-size:13px}
-.hero{margin:0 0 4px}.hero h1{font-size:28px}
+.hero{margin:0 0 4px}.hero h1{font-size:34px}
 .agent{margin:24px 0 0;border:2px solid var(--ok);border-radius:6px;background:var(--card);padding:20px 22px}
 .agent h2{font-size:18px;margin:0 0 6px}.agent p{margin:6px 0;max-width:820px}.agent .acts{display:flex;flex-wrap:wrap;gap:10px 16px;align-items:center;margin:14px 0 6px}
-button.primary{background:var(--ok);border-color:var(--ok);color:var(--card);font-weight:600;padding:9px 18px;font-size:15px}
+button.primary{background:var(--lime);border-color:var(--lime);color:#101310;font-weight:600;padding:9px 18px;font-size:15px}
 .agent ol{margin:6px 0 0;color:var(--muted);font-size:14px}.agent .one{margin-top:14px;padding-top:12px;border-top:1px solid var(--line);font-size:14px}
 .agent .one button{margin:6px 8px 0 0}
 .step{display:flex;gap:14px;align-items:baseline;margin:36px 0 0}.step .n{flex:none;width:30px;height:30px;border-radius:50%;border:1.5px solid var(--fg);display:flex;align-items:center;justify-content:center;font-weight:700}
@@ -750,7 +752,7 @@ def page(files, revision, revisions, base="", release_document=None, live_result
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>{html.escape(TITLE)}</title><style>{CSS}</style></head>
 <body>
-<div class="bar"><a class="brand" href="{base or './'}">Phala<span>confidential inference</span></a>
+<div class="bar"><a class="brand" href="{base or './'}">{LOGO}<span>Confidential inference</span></a>
 <a href="#changes"><button type="button">{html.escape(chip)}</button></a></div>
 <main>
 <div class="hero"><h1>{html.escape(TITLE)}</h1><p class="lead">{html.escape(LEAD)}</p></div>
@@ -876,7 +878,7 @@ def repo_page(repo, files, release_document, repo_releases=None):
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>{html.escape(name)} · {TITLE}</title><style>{CSS}</style></head>
 <body>
-<div class="bar"><a class="brand" href="../">Phala<span>confidential inference</span></a></div>
+<div class="bar"><a class="brand" href="../">{LOGO}<span>Confidential inference</span></a></div>
 <main class="narrow">
 <a class="back" href="../">&larr; All claims</a>
 <h1>{html.escape(name)}</h1>
