@@ -216,6 +216,14 @@ class Chains(unittest.TestCase):
         self.assertEqual(step.count('class="row"'), len(claims["subjects"]))
         self.assertNotIn(claims["claims"][0]["claim"], step)  # the statements are one click away, not all on the page
 
+    def test_the_key_swatches_share_no_class_with_other_parts_of_the_page(self):
+        page = site.page(site.working_files(), None, [])
+        swatches = site.re.findall(r'<i class="([^"]+)"></i>', page)
+        self.assertEqual(len(swatches), len(site.KEY))
+        for classes in swatches:
+            for name in classes.split():
+                self.assertTrue(name == "sw" or name.startswith("sw-"), name)
+
     def test_no_id_is_used_twice(self):
         page = site.page(site.working_files(), None, [], release_document=DOCUMENT, live_result=self.live())
         ids = site.re.findall(r' id="([^"]+)"', page)
