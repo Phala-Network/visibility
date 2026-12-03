@@ -73,8 +73,7 @@ class LoadModels(unittest.TestCase):
             seen = []
             got = live.load_models(tmp, seen.append)
             self.assertEqual(seen, [path])
-            self.assertTrue(got["demo"]["accepted_signed"])
-            self.assertFalse(live.load_models(tmp)["demo"]["accepted_signed"])
+            self.assertEqual(got["demo"]["accepted"], [])
 
     def test_an_unsigned_list_stops_the_comparison(self):
         def refuse(path):

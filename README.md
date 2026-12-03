@@ -20,7 +20,7 @@ Phala CVM in it, looks up the attested compose hash in a clone of
 
 ```sh
 git clone https://github.com/Phala-Network/confidential-models
-python3 tools/live.py --models confidential-models --out live.json
+python3 tools/live.py --models confidential-models --out live.json   # needs gh, signed in
 ```
 
 | Status | Meaning |
