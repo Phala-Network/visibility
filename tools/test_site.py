@@ -26,10 +26,6 @@ class Rich(unittest.TestCase):
         self.assertEqual(got, 'Run <code>a&lt;b</code> then see <a href="https://example.com/x">https://example.com/x</a>, or &lt;script&gt;.')
 
 
-def fake_dot(source):
-    return "<svg><title>drawn</title></svg>"
-
-
 def revision(name, files, subject="A change", event=None):
     return {"revision": name, "commit": name * 4, "at": "2026-12-01T10:00:00+00:00", "subject": subject,
             "event": event, "decision": None, "files": files}
@@ -38,7 +34,7 @@ def revision(name, files, subject="A change", event=None):
 class Build(unittest.TestCase):
     def build(self, tmp, **options):
         options.setdefault("revisions", [])
-        return site.build(Path(tmp) / "out", dot=fake_dot, **options), Path(tmp) / "out"
+        return site.build(Path(tmp) / "out", **options), Path(tmp) / "out"
 
     def test_writes_the_page_and_the_files_for_programs(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -59,7 +55,7 @@ class Build(unittest.TestCase):
             self.assertLess(page.index('id="running"'), page.index('id="claims"'))
             self.assertLess(page.index('id="claims"'), page.index('id="changes"'))
             self.assertNotIn("<script src", page)
-            self.assertIn("<title>drawn</title>", page)
+            self.assertIn('id="flow-request"', page)
             self.assertIn("Uncommitted changes", page)
 
     def test_a_build_without_live_data_says_so(self):
@@ -74,7 +70,7 @@ class Build(unittest.TestCase):
             markdown = (out / "page.md").read_text()
             files = site.working_files()
             for name, text in files.items():
-                if name.endswith((".dot", "repos.json")) or (name.endswith(".md") and not name.startswith("flowcharts/")):
+                if name.endswith("repos.json") or name.endswith(".md"):
                     self.assertIn(text.strip(), markdown, name)
             page = (out / "index.html").read_text()
             self.assertIn('data-copy="page-md"', page)
@@ -121,7 +117,7 @@ class Build(unittest.TestCase):
             path.write_text(json.dumps(document))
             _, out = self.build(tmp, repo_releases_path=path)
             page = (out / "index.html").read_text()
-            self.assertIn("Every public repository", page)
+            self.assertIn('id="inventory"', page)
             self.assertIn("Phala-Network/old-thing", page)
             self.assertIn("An &lt;old&gt; thing", page)
             self.assertIn("1 other public repositories (1 archived)", page)
@@ -175,12 +171,12 @@ class Chains(unittest.TestCase):
         self.assertEqual({chain["verdict"] for chain in site.chains(DOCUMENT, None)}, {"unobserved"})
 
     def test_the_page_shows_where_a_chain_breaks(self):
-        page = site.page(site.working_files(), None, [], release_document=DOCUMENT, live_result=self.live(), dot=fake_dot)
+        page = site.page(site.working_files(), None, [], release_document=DOCUMENT, live_result=self.live())
         self.assertIn("demo/&lt;model&gt;", page)
         match = page[page.index('id="run-demo-usw9-aa"'):page.index('id="run-demo-usw9-bb"')]
         self.assertIn("runs an accepted release", match)
         self.assertNotIn('class="bad"', match)
-        self.assertIn("1 of 2 images carry a verified build attestation", match)
+        self.assertIn("1 of 2 also carry a verified build attestation", match)
         differs = page[page.index('id="run-demo-usw9-bb"'):page.index('id="run-demo-usw9-cc"')]
         self.assertIn('class="bad"', differs)
         self.assertIn("9" * 64, differs)
@@ -205,10 +201,10 @@ class Revisions(unittest.TestCase):
     def test_each_past_revision_is_a_page_and_the_latest_is_the_site_root(self):
         files = site.working_files()
         older = dict(files, **{"concepts.md": "# Concepts\n\nAn earlier wording.\n"})
-        older.pop("flowcharts/1-request.dot")
+        older.pop("flows.json")
         history = [revision("aaaaaaaaaaaa", files, "Newest", event="release demo/2026-12-01"), revision("bbbbbbbbbbbb", older, "Older")]
         with tempfile.TemporaryDirectory() as tmp:
-            site.build(tmp, revisions=history, dot=fake_dot)
+            site.build(tmp, revisions=history)
             out = Path(tmp)
             latest = (out / "index.html").read_text()
             self.assertIn("Revision aaaaaaaaaaaa · Dec 1, 2026", latest)
@@ -228,7 +224,7 @@ class Revisions(unittest.TestCase):
         files = site.working_files()
         history = [revision("aaaaaaaaaaaa", dict(files, **{"data.md": "# Data\n\nOld.\n"}))]
         with tempfile.TemporaryDirectory() as tmp:
-            site.build(tmp, revisions=history, dot=fake_dot)
+            site.build(tmp, revisions=history)
             self.assertIn("Uncommitted changes", (Path(tmp) / "index.html").read_text())
             self.assertTrue((Path(tmp) / "r" / "aaaaaaaaaaaa" / "index.html").exists())
 
@@ -237,6 +233,48 @@ class Revisions(unittest.TestCase):
         self.assertTrue(got)
         self.assertRegex(got[0]["revision"], r"^[0-9a-f]{12}$")
         self.assertIn("claims.json", got[-1]["files"])
+        self.assertTrue(got[-1]["commit"].startswith(site.FIRST_REVISION))
+
+    def test_a_revision_is_described_by_what_it_changed(self):
+        files = site.working_files()
+        claims = json.loads(files["claims.json"])
+        older_claims = json.loads(files["claims.json"])
+        older_claims["claims"] = older_claims["claims"][1:]
+        older_claims["claims"][0] = dict(older_claims["claims"][0], claim="An earlier wording.")
+        repos = json.loads(files["repos.json"])
+        repos["repos"] = repos["repos"][1:]
+        older = dict(files, **{"claims.json": json.dumps(older_claims), "repos.json": json.dumps(repos), "data.md": "# Data\n\nOld.\n"})
+        got = " ".join(site.revision_summary(files, older))
+        self.assertIn(f"Claims added: {claims['claims'][0]['id']}.", got)
+        self.assertIn(f"Claims reworded: {claims['claims'][1]['id']}.", got)
+        self.assertIn("Repositories added: Dstack-TEE/private-ai-gateway.", got)
+        self.assertIn("Background text changed: data.", got)
+        self.assertIn("First revision", site.revision_summary(files, None)[0])
+        self.assertIn("no claim", site.revision_summary(files, dict(files, **{"claims.json": files["claims.json"] + " "}))[0])
+
+
+class Flows(unittest.TestCase):
+    def test_the_flows_are_well_formed_and_every_step_is_drawn(self):
+        document = json.loads((site.spec.SPEC / "flows.json").read_text())
+        self.assertEqual(site.flow.problems(document), [])
+        for one in document["flows"]:
+            drawn = site.flow.svg(one)
+            self.assertEqual(drawn.count('class="badge"'), len(one["edges"]))
+            for node in one["nodes"]:
+                self.assertIn(site.html.escape(node["title"]), drawn)
+
+    def test_a_step_without_an_edge_and_an_edge_without_a_step_are_problems(self):
+        document = json.loads((site.spec.SPEC / "flows.json").read_text())
+        document["flows"][0]["steps"].append("An extra step.")
+        document["flows"][1]["edges"][0]["n"] = 99
+        found = site.flow.problems(document)
+        self.assertTrue(any("step 7 has no edge" in problem for problem in found))
+        self.assertTrue(any("has no step" in problem for problem in found))
+
+    def test_every_repository_a_flow_names_is_in_repos_json(self):
+        known = {repo["repository"] for repo in json.loads((site.spec.SPEC / "repos.json").read_text())["repos"]}
+        for one in json.loads((site.spec.SPEC / "flows.json").read_text())["flows"]:
+            self.assertLessEqual(set(site.flow_repos(one)), known)
 
 
 class Markdown(unittest.TestCase):
