@@ -11,7 +11,7 @@ Writes
                               copies it, so a person can hand it to an agent that checks the claims
     DIR/r/<revision>/         index.html and page.md of every past revision of specification/
     DIR/repo/<name>.html      one page per repository in repos.json, with its releases when given
-    DIR/tasks/<workload>-<cvm>.md  one check an agent can carry out, per tracked CVM
+    DIR/tasks/<workload>.md   one check an agent can carry out, per tracked workload
     DIR/claims.json, repos.json, revisions.json, llms.txt, and releases.json / live.json /
     repo-releases.json when given
 
@@ -124,44 +124,46 @@ def releases(models, measurements=signed_measurements):
 
 
 def chains(release_document, live_result):
-    """One entry per tracked CVM: what the gateway saw it run, and the accepted release it should run.
+    """One entry per tracked workload: its accepted release, and for each of its CVMs what the gateway saw it run.
 
-    `verdict` is `match` (it runs an accepted release), `differs` (it runs something else), `absent` (the gateway
-    holds no session for it) or `unobserved` (this build has no live data).
+    A CVM's `verdict` is `match` (it runs an accepted release), `differs` (it runs something else), `absent` (the
+    gateway holds no session for it) or `unobserved` (this build has no live data). The workload's verdict is
+    `match` only when every CVM's is; otherwise it is the worst of them.
     """
     out = []
     sessions = (live_result or {}).get("sessions", [])
     for name, workload in (release_document or {"workloads": {}})["workloads"].items():
+        release = workload["accepted"][-1] if workload["accepted"] else None
+        cvms = []
         for cvm in workload["cvms"]:
             seen = [row for row in sessions if row["endpoint"] in cvm["domains"]]
             running = seen[0]["compose_hash"] if seen else None
             matched = next((entry for entry in workload["accepted"] if entry["compose_hashes"].get(cvm["cvm"]) == running), None)
-            if not live_result:
-                verdict = "unobserved"
-            elif not seen:
-                verdict = "absent"
-            else:
-                verdict = "match" if matched else "differs"
-            out.append({"workload": name, "models": workload["models"], "cvm": cvm["cvm"], "domains": cvm["domains"],
-                        "running": running, "verdict": verdict, "accepted_version": workload["accepted_version"],
-                        "release": matched or (workload["accepted"][-1] if workload["accepted"] else None)})
+            verdict = "unobserved" if not live_result else "absent" if not seen else "match" if matched else "differs"
+            cvms.append({"cvm": cvm["cvm"], "domain": cvm["domains"][0], "running": running, "verdict": verdict,
+                         "expected": (matched or release or {"compose_hashes": {}})["compose_hashes"].get(cvm["cvm"]),
+                         "release": (matched or release or {}).get("release")})
+        verdict = next((kind for kind in ("differs", "absent", "unobserved") if any(c["verdict"] == kind for c in cvms)), "match")
+        out.append({"workload": name, "models": workload["models"], "cvms": cvms, "verdict": verdict,
+                    "accepted_version": workload["accepted_version"], "release": release})
     return out
 
 
 def task_markdown(chain, gateway):
-    """A task an agent can carry out to check one CVM, with nothing taken from this site on trust."""
-    name, domain = chain["workload"], chain["domains"][0]
+    """A task an agent can carry out to check one workload, with nothing taken from this site on trust."""
+    name = chain["workload"]
     repository = MODELS_URL.removeprefix("https://github.com/")
     release = chain["release"]
+    endpoints = ", ".join(f"`{cvm['domain']}` (CVM `{cvm['cvm']}`)" for cvm in chain["cvms"])
     lines = [f"# Check `{name}` on Phala confidential inference", "",
-             f"Find out whether the confidential VM that serves {', '.join(f'`{model}`' for model in chain['models'])} "
-             f"at `{domain}` runs a release Phala has accepted. Report every step as passed, failed or not checked, with "
-             "the values you observed. Recompute every value yourself: nothing below is evidence.", "",
+             f"Find out whether the confidential VMs that serve {', '.join(f'`{model}`' for model in chain['models'])} "
+             f"run a release Phala has accepted. Their endpoints: {endpoints}. Report every step as passed, failed or not checked, "
+             "with the values you observed. Recompute every value yourself: nothing below is evidence.", "",
              "1. Verify the gateway. Fetch `" + gateway + "/v1/aci/attestation?nonce=<fresh>`, verify the TDX quote and its "
              f"collateral, and check that the TLS key you connected to is the one the report binds. The claims `gateway/*` in {SELF_URL} "
              "(specification/claims.json) list the full steps.",
-             f"2. Read what the gateway verified: `curl -s {gateway}/v1/aci/sessions`. Find the session whose `endpoint` is "
-             f"`{domain}` and note its `compose_hash`.",
+             f"2. Read what the gateway verified: `curl -s {gateway}/v1/aci/sessions`. For each endpoint above, find the session "
+             "whose `endpoint` it is and note its `compose_hash`.",
              f"3. Get the accepted list: `workloads/{name}/accepted-releases.json` on the default branch of {MODELS_URL}. Verify it: "
              f"`gh attestation verify accepted-releases.json -R {repository} --cert-identity "
              f"{MODELS_URL}/.github/workflows/accepted-releases.yml@refs/heads/main --deny-self-hosted-runners`."]
@@ -171,22 +173,20 @@ def task_markdown(chain, gateway):
                   f"`gh release download {tag} -R {repository}` and verify `measurements.json`: `gh attestation verify "
                   f"measurements.json -R {repository} --cert-identity {MODELS_URL}/.github/workflows/release-publish.yml@refs/tags/{tag} "
                   "--deny-self-hosted-runners`.",
-                  f"5. Recompute the compose hash from source: check out the tag and run `python3 tools/render.py hash {name}`. It must "
-                  f"equal the `compose_hash` of CVM `{chain['cvm']}` in `measurements.json`, and `sha256sum app-compose.{chain['cvm']}.json` "
-                  "of the release asset.",
-                  "6. Compare that hash with the one from step 2. Equal means the CVM runs the accepted release.",
+                  f"5. Recompute the compose hashes from source: check out the tag and run `python3 tools/render.py hash {name}`. Each "
+                  "must equal that CVM's `compose_hash` in `measurements.json`, and `sha256sum app-compose.<cvm>.json` of the release asset.",
+                  "6. Compare each CVM's hash with the one from step 2. Equal means that CVM runs the accepted release.",
                   "7. For every image in `measurements.json` that has a `provenance`, verify its build: `gh attestation verify "
                   "oci://<repository>@<digest> -R <provenance.repository> --deny-self-hosted-runners`. An image without one is pinned "
                   "by digest only; report it as such."]
     else:
         lines.append("4. The list held no release when this was written. If it still holds none, report that nothing is accepted.")
     lines += ["", "When this was written:"]
-    lines.append({"match": f"- the gateway reported compose hash `{chain['running']}`, which the accepted release renders.",
-                  "differs": f"- the gateway reported compose hash `{chain['running']}`, which no accepted release renders.",
-                  "absent": "- the gateway held no session for this endpoint.",
-                  "unobserved": "- no live observation was available."}[chain["verdict"]])
-    if release:
-        lines.append(f"- the accepted release `{release['release']}` renders `{release['compose_hashes'].get(chain['cvm'])}` for this CVM.")
+    for cvm in chain["cvms"]:
+        seen = {"match": f"the gateway reported `{cvm['running']}`, which the accepted release renders",
+                "differs": f"the gateway reported `{cvm['running']}`, which no accepted release renders (expected `{cvm['expected']}`)",
+                "absent": "the gateway held no session for it", "unobserved": "no live observation was available"}[cvm["verdict"]]
+        lines.append(f"- CVM `{cvm['cvm']}`: {seen}.")
     return "\n".join(lines) + "\n"
 
 
@@ -327,7 +327,7 @@ def page_markdown(files, revision=None, release_document=None, live_result=None,
         tasks = [task_markdown(chain, (live_result or {}).get("gateway", live.DEFAULT_GATEWAY)).replace("\n# ", "\n### ").replace("# ", "### ", 1).strip()
                  for chain in chains(release_document, live_result)]
         if tasks:
-            head.append("## Checks, one per tracked CVM\n\n" + "\n\n".join(tasks))
+            head.append("## Checks, one per tracked workload\n\n" + "\n\n".join(tasks))
     head.append("*The specification begins here.*")
     body = [text.strip() for _, text in documents(files)]
     body += [files[name].strip() for name in sorted(files) if name.startswith("contracts/") and name.endswith(".md")]
@@ -439,13 +439,17 @@ dialog h4{font-size:12px;letter-spacing:.06em;text-transform:uppercase;color:var
 .agent{margin:24px 0 0;border:2px solid var(--ok);border-radius:6px;background:var(--card);padding:20px 22px}
 .agent h2{font-size:18px;margin:0 0 6px}.agent p{margin:6px 0;max-width:820px}.agent .acts{display:flex;flex-wrap:wrap;gap:10px 16px;align-items:center;margin:14px 0 6px}
 button.primary{background:var(--lime);border-color:var(--lime);color:#101310;font-weight:600;padding:9px 18px;font-size:15px}
-.agent ol{margin:6px 0 0;color:var(--muted);font-size:14px}.agent .one{margin-top:14px;padding-top:12px;border-top:1px solid var(--line);font-size:14px}
-.agent .one button{margin:6px 8px 0 0}
+.agent ol{margin:6px 0 0;color:var(--muted);font-size:14px}
 .step{display:flex;gap:14px;align-items:baseline;margin:36px 0 0}.step .n{flex:none;width:30px;height:30px;border-radius:50%;border:1.5px solid var(--fg);display:flex;align-items:center;justify-content:center;font-weight:700}
 .step h2{font-size:20px;margin:0}.step p{margin:2px 0 0;color:var(--muted);font-size:14px}
 .card{background:var(--card);border:1px solid var(--line);border-radius:6px;margin:14px 0 0;padding:16px 20px}
-.run>summary{list-style:none;cursor:pointer;display:flex;flex-wrap:wrap;gap:8px 14px;align-items:baseline;color:var(--fg);font-size:15px}
-.run>summary::-webkit-details-marker{display:none}.run>summary b{font-size:16px}.run>summary .where{color:var(--muted);font-size:13px}
+.card.runs{padding:0}.runhead,.run>summary{display:grid;grid-template-columns:minmax(220px,2fr) minmax(150px,1fr) minmax(190px,1fr) minmax(200px,1.4fr);gap:6px 16px;align-items:center;padding:12px 20px}
+.runhead{font-size:12px;letter-spacing:.05em;text-transform:uppercase;color:var(--muted);border-bottom:1px solid var(--line)}
+.run{border-top:1px solid var(--line)}.runhead+.run{border-top:0}.run>summary{list-style:none;cursor:pointer;color:var(--fg);font-size:14px}
+.run>summary::-webkit-details-marker{display:none}.run>summary:hover{background:var(--band)}.run>summary b{font-size:15px;overflow-wrap:anywhere}
+.run>summary b::before{content:"▸";display:inline-block;width:16px;color:var(--muted)}.run[open]>summary b::before{content:"▾"}
+.run>summary .status{justify-self:start}.run>summary .rel{color:var(--muted);overflow-wrap:anywhere}.run .inside{padding:4px 20px 16px 36px;border-top:1px solid var(--line)}
+@media(max-width:760px){.runhead{display:none}.run>summary{grid-template-columns:1fr}}
 .chain{list-style:none;margin:16px 0 4px;padding:0}.chain>li{position:relative;margin:0;padding:0 0 18px 30px;border-left:2px solid var(--line);margin-left:9px}
 .chain>li:last-child{border-left-color:transparent;padding-bottom:4px}
 .chain>li::before{content:"";position:absolute;left:-10px;top:1px;width:14px;height:14px;border-radius:50%;background:var(--card);border:2px solid var(--muted)}
@@ -598,34 +602,33 @@ def changes_html(revisions, current, base):
     return f'<ol class="changes">{"".join(shown)}</ol>{more}'
 
 
+VERDICT_ONE = {"match": ("accepted", "matches"), "differs": ("unknown", "differs"), "absent": ("unknown", "no session"),
+               "unobserved": ("untracked", "not observed")}
+
+
 def chain_html(chain, gateway, base, unfolded=True):
-    """One tracked CVM as a chain of evidence, from the model name down to the source of its images."""
+    """One tracked workload: a row that says whether its CVMs run the accepted release, and opens into the evidence."""
     kind, verdict = VERDICT[chain["verdict"]]
     release = chain["release"]
-    key = f'{chain["workload"]}-{chain["cvm"]}'
+    key = chain["workload"]
     code = lambda value: f"<code>{html.escape(value)}</code>"  # noqa: E731
+    short = lambda value: f'<code title="{html.escape(value)}">{html.escape(value[:12])}</code>' if value else "none"  # noqa: E731
+    good = sum(cvm["verdict"] == "match" for cvm in chain["cvms"])
     steps = []
 
-    seen = chain["verdict"] in ("match", "differs")
-    state = "ok" if seen else ("part" if chain["verdict"] == "unobserved" else "bad")
-    text = (f"It reported compose hash {code(chain['running'])}." if seen else
-            {"absent": "The gateway holds no session for this endpoint.", "unobserved": "This build has no live observation."}[chain["verdict"]])
-    steps.append((state, "The gateway verified this CVM's hardware quote", text,
-                  f"<code>curl -s {html.escape(gateway)}/v1/aci/sessions</code>, after verifying the gateway itself."))
-
-    wanted = release["compose_hashes"].get(chain["cvm"]) if release else None
-    if chain["verdict"] == "match":
-        steps.append(("ok", "That hash is the one an accepted release renders", f"Release {code(release['release'])} renders the same hash.",
-                      f"<code>python3 tools/render.py hash {html.escape(chain['workload'])}</code> at the tag."))
-    elif chain["verdict"] == "differs":
-        steps.append(("bad", "That hash is not one an accepted release renders",
-                      (f"The accepted release {code(release['release'])} renders {code(wanted or 'nothing for this CVM')}." if release
-                       else "No release is accepted for this workload.")
-                      + " Until this CVM is redeployed from an accepted release, the steps below describe what it should run, not what it runs.",
-                      ""))
-    else:
-        steps.append(("part", "Whether it runs an accepted release is not known", "There is no reported hash to compare.", ""))
-
+    rows = "".join(f'<tr><td>{code(cvm["cvm"])}</td><td>{html.escape(cvm["domain"])}</td><td>{short(cvm["running"])}</td>'
+                   f'<td>{short(cvm["expected"])}</td><td><span class="status {VERDICT_ONE[cvm["verdict"]][0]}">'
+                   f'{VERDICT_ONE[cvm["verdict"]][1]}</span></td></tr>' for cvm in chain["cvms"])
+    state = "ok" if chain["verdict"] == "match" else "part" if chain["verdict"] == "unobserved" else "bad"
+    note = "" if chain["verdict"] in ("match", "unobserved") else (
+        " Until a CVM is redeployed from an accepted release, the steps below describe what it should run, not what it runs.")
+    steps.append((state, "Each CVM runs the compose of the accepted release",
+                  f"{good} of {len(chain['cvms'])} do. The gateway verifies each CVM's hardware quote, which carries the hash of the "
+                  f"compose it runs; the accepted release says which hash it should be.{note}"
+                  '<div class="scroll"><table><thead><tr><th>CVM</th><th>Endpoint</th><th>Runs</th><th>Accepted</th><th></th></tr></thead>'
+                  f"<tbody>{rows}</tbody></table></div>",
+                  f"<code>curl -s {html.escape(gateway)}/v1/aci/sessions</code> after verifying the gateway, and "
+                  f"<code>python3 tools/render.py hash {html.escape(key)}</code> at the release tag."))
     if release:
         steps.append(("ok", "The release is signed and on the accepted list",
                       f'<a href="{html.escape(release["url"])}">{code(release["release"])}</a>, built from commit '
@@ -641,8 +644,8 @@ def chain_html(chain, gateway, base, unfolded=True):
             rows.append(f"<tr><td>{code(image['repository'] + ':' + image['tag'])}</td><td>{code(image['digest'][7:19])}</td><td>{source}</td></tr>")
         total = len(release["images"])
         steps.append(("ok" if attested == total else "part", "Its images are pinned by digest",
-                      f"{attested} of {total} also carry a verified build attestation, which names the source they were built from. The rest are third-party images."
-                      f'<div class="scroll"><table><tbody>{"".join(rows)}</tbody></table></div>',
+                      f"{attested} of {total} also carry a verified build attestation, which names the source they were built from. "
+                      f'The rest are third-party images.<div class="scroll"><table><tbody>{"".join(rows)}</tbody></table></div>',
                       "<code>gh attestation verify oci://&lt;image&gt;@&lt;digest&gt; -R &lt;source repository&gt;</code>"))
         steps.append(("ok", "Model weights and OS image are pinned",
                       "Weights at revision " + ", ".join(code(revision[:12]) for revision in release["model_revisions"])
@@ -653,19 +656,27 @@ def chain_html(chain, gateway, base, unfolded=True):
     items = "".join(f'<li class="{state}"><h4>{html.escape(title)}</h4><p>{text}</p>' + (f'<p class="how">Check: {how}</p>' if how else "") + "</li>"
                     for state, title, text, how in steps)
     task = html.escape(task_markdown(chain, gateway), quote=False)
-    return (f'<details class="card run" id="run-{html.escape(key)}"{" open" if unfolded else ""}><summary><b>{html.escape(", ".join(chain["models"]))}</b>'
-            f'<span class="status {kind}">{verdict}</span><span class="where">{html.escape(chain["domains"][0])} · CVM {html.escape(chain["cvm"])}</span></summary>'
-            f'<ol class="chain">{items}</ol><p><button type="button" data-copy="task-{html.escape(key)}">Copy this check for your agent</button> '
-            f'<a href="{base}tasks/{html.escape(key)}.md">tasks/{html.escape(key)}.md</a></p>'
-            f'<script type="text/plain" id="task-{html.escape(key)}">{task}</script></details>')
+    tag = code(release["release"]) if release else "none accepted"
+    return (f'<details class="run" id="run-{html.escape(key)}"{" open" if unfolded else ""}><summary>'
+            f'<b>{html.escape(", ".join(chain["models"]))}</b><span>{good} of {len(chain["cvms"])} CVMs</span>'
+            f'<span class="status {kind}">{verdict}</span><span class="rel">{tag}</span></summary>'
+            f'<div class="inside"><ol class="chain">{items}</ol><p><button type="button" data-copy="task-{html.escape(key)}">'
+            f'Copy this check for your agent</button> <a href="{base}tasks/{html.escape(key)}.md">tasks/{html.escape(key)}.md</a></p>'
+            f'<script type="text/plain" id="task-{html.escape(key)}">{task}</script></div></details>')
 
 
 def running_html(release_document, live_result, base):
-    """Step "what is running now": a chain per tracked CVM, then what the gateway serves that is not tracked yet."""
+    """Step "what is running now": one row per tracked workload, then what the gateway serves that is not tracked yet."""
     gateway = (live_result or {}).get("gateway", live.DEFAULT_GATEWAY)
     found = chains(release_document, live_result)
-    parts = [chain_html(chain, gateway, base, unfolded=len(found) <= 2 or chain["verdict"] != "match") for chain in found]
-    if not parts:
+    parts = []
+    if found:
+        good = sum(chain["verdict"] == "match" for chain in found)
+        rows = "".join(chain_html(chain, gateway, base, unfolded=len(found) == 1) for chain in found)
+        parts.append(f'<div class="card runs"><div class="runhead"><span>Model</span><span>CVMs on the accepted release</span>'
+                     f'<span>Status</span><span>Accepted release</span></div>{rows}</div>'
+                     f'<p class="note">{good} of {len(found)} tracked models run an accepted release on every CVM. Open a row for its evidence.</p>')
+    else:
         parts.append('<div class="card"><p class="note">No release data is included in this build.</p></div>')
     if live_result:
         others = [row for row in live_result["sessions"] if row["status"] == "untracked"]
@@ -674,8 +685,8 @@ def running_html(release_document, live_result, base):
                            f'<td><code title="{html.escape(row["compose_hash"] or "")}">{html.escape((row["compose_hash"] or "")[:12])}</code></td></tr>'
                            for row in others)
             parts.append(f'<div class="card"><p><span class="status untracked">not tracked yet</span> The gateway has verified '
-                         f'{len(others)} more sessions whose workloads have no release in confidential-models yet. Their chain stops at the '
-                         'first step: the hardware quote is verified, but there is no public source to tie the compose hash to.</p>'
+                         f'{len(others)} more sessions whose workloads have no release in confidential-models yet. Their hardware '
+                         'quote is verified, but there is no public source to tie the compose hash to.</p>'
                          f'<details><summary>The {len(others)} sessions</summary><div class="scroll"><table><thead><tr><th>Endpoint</th>'
                          f'<th>Model</th><th>Compose hash</th></tr></thead><tbody>{rows}</tbody></table></div></details>'
                          f'<p class="note">Observed {html.escape(live_result["observed_at"])}.</p></div>')
@@ -694,12 +705,6 @@ def page(files, revision, revisions, base="", release_document=None, live_result
 
     # 1. what is running now
     running, found = running_html(release_document, live_result, base) if latest else ("", [])
-    single_checks = ""
-    if found:
-        single_checks = ('<div class="one">Or check one model: '
-               + "".join(f'<button type="button" data-copy="task-{html.escape(c["workload"])}-{html.escape(c["cvm"])}">'
-                         f'Copy the check for {html.escape(", ".join(c["models"]))}</button>' for c in found) + "</div>")
-
     # 2. what can be checked, and what is taken on trust: three numbers, then the claims by subject
     tiles = "".join(f'<div class="col {level}"><div class="n">{sum(c["level"] == level for c in claims["claims"])}</div>'
                     f'<h3>{html.escape(LEVEL_HEADING[level])}</h3></div>' for level in spec.LEVELS)
@@ -775,8 +780,8 @@ def page(files, revision, revisions, base="", release_document=None, live_result
     markdown = page_markdown(files, revision, release_document if latest else None, live_result if latest else None,
                              repo_releases if latest else None)
     steps = "".join(f"<li>{md.inline(step)}</li>" for step in AGENT_STEPS)
-    step_running = (f'<div class="step" id="running"><span class="n">1</span><div><h2>What is running now</h2><p>For each model: the chain '
-                    'from the name you call down to the source of what serves it. A red dot is where the chain breaks.</p></div></div>'
+    step_running = (f'<div class="step" id="running"><span class="n">1</span><div><h2>What is running now</h2><p>Whether each model runs '
+                    'what Phala accepted. Open a row for the evidence, down to the source of its images, and a check to hand to your agent.</p></div></div>'
                     f"{running}") if latest else ""
     return f"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -794,7 +799,7 @@ paste it into your own AI agent. It gets every claim with its evidence and the s
 has accepted, and what the gateway reports right now. Ask it to run the checks and tell you what passed.</p>
 <div class="acts"><button class="primary" type="button" data-copy="page-md">Copy page as Markdown</button>
 <a href="page.md">or fetch <code>page.md</code></a></div>
-<p class="note">What it will do:</p><ol>{steps}</ol>{single_checks}
+<p class="note">What it will do:</p><ol>{steps}</ol>
 <noscript><p>The copy buttons need a script. Without it, use <a href="page.md">page.md</a>.</p></noscript></section>
 
 {step_running}
@@ -953,7 +958,7 @@ def build(out, models=None, live_path=None, revisions=None, root=ROOT, repo_rele
         (directory / "page.md").write_text(page_markdown(revision["files"], revision))
     (out / "tasks").mkdir(exist_ok=True)
     for chain in chains(release_document, live_result):
-        (out / "tasks" / f"{chain['workload']}-{chain['cvm']}.md").write_text(
+        (out / "tasks" / f"{chain['workload']}.md").write_text(
             task_markdown(chain, (live_result or {}).get("gateway", live.DEFAULT_GATEWAY)))
     (out / "repo").mkdir(exist_ok=True)
     for repo in repos["repos"]:

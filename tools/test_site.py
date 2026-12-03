@@ -165,27 +165,48 @@ class Chains(unittest.TestCase):
                                    "compose_hash": "9" * 64})
         return result
 
-    def test_each_tracked_cvm_gets_a_verdict(self):
-        got = {chain["cvm"]: chain["verdict"] for chain in site.chains(DOCUMENT, self.live())}
-        self.assertEqual(got, {"usw9-aa": "match", "usw9-bb": "differs", "usw9-cc": "absent"})
-        self.assertEqual({chain["verdict"] for chain in site.chains(DOCUMENT, None)}, {"unobserved"})
+    def test_each_cvm_gets_a_verdict_and_the_workload_the_worst_of_them(self):
+        (chain,) = site.chains(DOCUMENT, self.live())
+        self.assertEqual({cvm["cvm"]: cvm["verdict"] for cvm in chain["cvms"]}, {"usw9-aa": "match", "usw9-bb": "differs", "usw9-cc": "absent"})
+        self.assertEqual(chain["verdict"], "differs")
+        self.assertEqual(site.chains(DOCUMENT, None)[0]["verdict"], "unobserved")
+        only_good = json.loads(json.dumps(DOCUMENT))
+        only_good["workloads"]["demo"]["cvms"] = only_good["workloads"]["demo"]["cvms"][:1]
+        self.assertEqual(site.chains(only_good, self.live())[0]["verdict"], "match")
 
-    def test_the_page_shows_where_a_chain_breaks(self):
+    def test_a_model_is_one_row_that_opens_into_its_evidence(self):
         page = site.page(site.working_files(), None, [], release_document=DOCUMENT, live_result=self.live())
-        self.assertIn("demo/&lt;model&gt;", page)
-        match = page[page.index('id="run-demo-usw9-aa"'):page.index('id="run-demo-usw9-bb"')]
-        self.assertIn("runs an accepted release", match)
-        self.assertNotIn('class="bad"', match)
-        self.assertIn("1 of 2 also carry a verified build attestation", match)
-        differs = page[page.index('id="run-demo-usw9-bb"'):page.index('id="run-demo-usw9-cc"')]
-        self.assertIn('class="bad"', differs)
-        self.assertIn("9" * 64, differs)
-        self.assertIn("b" * 64, differs)
-        self.assertIn("The gateway holds no session", page[page.index('id="run-demo-usw9-cc"'):])
-        self.assertIn('data-copy="task-demo-usw9-aa"', page)
+        self.assertEqual(page.count('<details class="run"'), 1)
+        row = page[page.index('id="run-demo"'):page.index("</details>", page.index('id="run-demo"'))]
+        self.assertIn("demo/&lt;model&gt;", row)
+        self.assertIn("1 of 3 CVMs", row)
+        self.assertIn("does not run an accepted release", row)
+        for value in ("9" * 12, "b" * 12, "two.example.com", "no session", "1 of 2 also carry a verified build attestation"):
+            self.assertIn(value, row)
+        self.assertIn('data-copy="task-demo"', row)
         box = page[page.index('id="agent"'):page.index("</section>", page.index('id="agent"'))]
-        self.assertEqual(box.count("<button"), 4)  # the whole page, and one check per tracked CVM
+        self.assertEqual(box.count("<button"), 1)  # the whole page; a model's own check is in its row
         self.assertNotIn("{", site.re.sub(r"<[^>]+>", "", box))
+
+    def test_many_models_stay_folded(self):
+        many = json.loads(json.dumps(DOCUMENT))
+        many["workloads"]["other"] = dict(many["workloads"]["demo"], cvms=[{"cvm": "usw9-aa", "domains": ["demo.example.com"], "app_id": "1"}])
+        page = site.page(site.working_files(), None, [], release_document=many, live_result=self.live())
+        self.assertEqual(page.count('<details class="run"'), 2)
+        self.assertNotIn('<details class="run" id="run-demo" open', page)
+        self.assertIn("1 of 2 tracked models run an accepted release on every CVM", page)
+
+    def test_a_task_gives_an_agent_everything_it_needs_and_no_verdict_to_trust(self):
+        (chain,) = site.chains(DOCUMENT, self.live())
+        task = site.task_markdown(chain, "https://gateway.example.com")
+        for needed in ("https://gateway.example.com/v1/aci/sessions", "two.example.com", "three.example.com", "accepted-releases.yml@refs/heads/main",
+                       "release-publish.yml@refs/tags/demo/2026-12-01", "tools/render.py hash demo", "nothing below is evidence"):
+            self.assertIn(needed, task)
+
+    def test_the_markdown_copy_puts_the_state_and_the_checks_before_the_specification(self):
+        markdown = site.page_markdown(site.working_files(), None, DOCUMENT, self.live())
+        self.assertLess(markdown.index("## Live comparison"), markdown.index("## Checks, one per tracked workload"))
+        self.assertLess(markdown.index("### Check `demo`"), markdown.index("*The specification begins here.*"))
 
     def test_the_claims_step_is_three_numbers_and_one_row_per_subject(self):
         page = site.page(site.working_files(), None, [])
@@ -206,19 +227,6 @@ class Chains(unittest.TestCase):
         visible = site.re.sub(r"<[^>]+>", " ", visible)
         for leak in ("{'", "': '", "None", "True,", "[{"):
             self.assertNotIn(leak, visible, leak)
-
-    def test_a_task_gives_an_agent_everything_it_needs_and_no_verdict_to_trust(self):
-        chain = next(chain for chain in site.chains(DOCUMENT, self.live()) if chain["cvm"] == "usw9-bb")
-        task = site.task_markdown(chain, "https://gateway.example.com")
-        for needed in ("https://gateway.example.com/v1/aci/sessions", "two.example.com", "accepted-releases.yml@refs/heads/main",
-                       "release-publish.yml@refs/tags/demo/2026-12-01", "tools/render.py hash demo", "nothing below is evidence"):
-            self.assertIn(needed, task)
-
-    def test_the_markdown_copy_puts_the_state_and_the_checks_before_the_specification(self):
-        markdown = site.page_markdown(site.working_files(), None, DOCUMENT, self.live())
-        self.assertLess(markdown.index("## Live comparison"), markdown.index("## Checks, one per tracked CVM"))
-        self.assertLess(markdown.index("### Check `demo`"), markdown.index("*The specification begins here.*"))
-
 
 class Revisions(unittest.TestCase):
     def test_each_past_revision_is_a_page_and_the_latest_is_the_site_root(self):
