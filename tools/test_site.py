@@ -183,6 +183,16 @@ class Chains(unittest.TestCase):
         self.assertIn("b" * 64, differs)
         self.assertIn("The gateway holds no session", page[page.index('id="run-demo-usw9-cc"'):])
         self.assertIn('data-copy="task-demo-usw9-aa"', page)
+        box = page[page.index('id="agent"'):page.index("</section>", page.index('id="agent"'))]
+        self.assertEqual(box.count("<button"), 4)  # the whole page, and one check per tracked CVM
+        self.assertNotIn("{", site.re.sub(r"<[^>]+>", "", box))
+
+    def test_no_python_value_leaks_into_the_page(self):
+        page = site.page(site.working_files(), None, [], release_document=DOCUMENT, live_result=self.live())
+        visible = site.re.sub(r"<(script|style)\b.*?</\1>", "", page, flags=site.re.S)
+        visible = site.re.sub(r"<[^>]+>", " ", visible)
+        for leak in ("{'", "': '", "None", "True,", "[{"):
+            self.assertNotIn(leak, visible, leak)
 
     def test_a_task_gives_an_agent_everything_it_needs_and_no_verdict_to_trust(self):
         chain = next(chain for chain in site.chains(DOCUMENT, self.live()) if chain["cvm"] == "usw9-bb")
