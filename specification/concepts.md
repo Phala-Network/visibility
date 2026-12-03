@@ -1,4 +1,4 @@
-# Mental model
+# Concepts
 
 **A request crosses two attested workloads.** A client connects to the gateway, which runs in a confidential
 VM. The gateway forwards to a model workload, which runs in another. Each is a dstack CVM on Intel TDX; model

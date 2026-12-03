@@ -1,4 +1,4 @@
-"""Offline checks of spec.py and of the trust model's data. Run: python3 -m unittest discover -s tools"""
+"""Offline checks of spec.py and of the claims' data. Run: python3 -m unittest discover -s tools"""
 import copy
 import sys
 import unittest

@@ -78,7 +78,7 @@
       "repository": "Phala-Network/visibility",
       "source": "public",
       "tcb": false,
-      "role": "This trust model and the checks that compare it with what runs. It indexes evidence and holds none."
+      "role": "These claims and the checks that compare them with what runs. It indexes evidence and holds none."
     },
     {
       "repository": "control plane",

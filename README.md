@@ -1,10 +1,10 @@
 # visibility
 
-The trust model for Phala's confidential inference, and the checks that compare it with what is running.
+The claims Phala makes about its confidential inference, and the checks that compare them with what is running.
 
 | Path | Contents |
 | --- | --- |
-| [`specification/`](specification/README.md) | The trust model: what is stated, at which level it can be checked, with what evidence and how. |
+| [`specification/`](specification/README.md) | The claims: what is stated, at which level it can be checked, with what evidence and how. |
 | `tools/spec.py` | Validates the model's data and generates its contract pages. |
 | `tools/live.py` | Compares the CVMs the gateway has verified with the releases `confidential-models` accepts. |
 

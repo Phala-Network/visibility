@@ -1,4 +1,4 @@
-# Trust model
+# Claims
 
 What Phala states about its confidential inference service, where the evidence for each statement is, and how
 to check it. It describes the service reached at `inference.phala.com` and the Phala-operated workloads behind
@@ -6,7 +6,7 @@ it. [boundary.md](contracts/boundary.md) says what is outside.
 
 Read in this order:
 
-1. [mental-model.md](mental-model.md): the few ideas everything else builds on.
+1. [concepts.md](concepts.md): the few ideas everything else builds on.
 2. [data.md](data.md): what is protected, and what the operator can still see.
 3. [contracts/](contracts/): the statements, by subject.
 4. [claims.json](claims.json): the same statements as data, with the evidence and the check for each.

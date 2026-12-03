@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check the trust model and write its generated pages: spec.py check | spec.py build
+"""Check the claims and write their generated pages: spec.py check | spec.py build
 
 specification/claims.json is the source of the claims. `build` writes one page per subject under
 specification/contracts/ from it; `check` validates the data and fails if those pages are out of date.
