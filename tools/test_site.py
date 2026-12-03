@@ -46,7 +46,7 @@ class Build(unittest.TestCase):
             live_path.write_text(json.dumps(LIVE))
             names, out = self.build(tmp, live_path=live_path)
             self.assertEqual(names, ["claims.json", "index.html", "live.json", "llms.txt", "page.md", "repo", "repos.json",
-                                     "revisions.json"])
+                                     "revisions.json", "tasks"])
             page = (out / "index.html").read_text()
             claims = json.loads((out / "claims.json").read_text())
             for claim in claims["claims"]:
@@ -54,8 +54,10 @@ class Build(unittest.TestCase):
             for subject in claims["subjects"]:
                 self.assertIn(f'href="#contract-{subject}"', page)
                 self.assertIn(f'<dialog id="contract-{subject}">', page)
-            self.assertIn("demo/&lt;model&gt;", page)
-            self.assertIn("demo/usw9-bb", page)
+            self.assertIn("other.example.com", page)
+            self.assertLess(page.index('id="agent"'), page.index('id="running"'))
+            self.assertLess(page.index('id="running"'), page.index('id="claims"'))
+            self.assertLess(page.index('id="claims"'), page.index('id="changes"'))
             self.assertNotIn("<script src", page)
             self.assertIn("<title>drawn</title>", page)
             self.assertIn("Uncommitted changes", page)
@@ -64,7 +66,7 @@ class Build(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             names, out = self.build(tmp)
             self.assertNotIn("live.json", names)
-            self.assertIn("No live comparison is included", (out / "index.html").read_text())
+            self.assertIn("No release data is included", (out / "index.html").read_text())
 
     def test_the_markdown_copy_holds_the_whole_specification(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -75,7 +77,7 @@ class Build(unittest.TestCase):
                 if name.endswith((".dot", "repos.json")) or (name.endswith(".md") and not name.startswith("flowcharts/")):
                     self.assertIn(text.strip(), markdown, name)
             page = (out / "index.html").read_text()
-            self.assertIn('id="copy"', page)
+            self.assertIn('data-copy="page-md"', page)
             self.assertIn(site.html.escape(markdown, quote=False), page)
 
     def test_every_repository_has_a_page(self):
@@ -149,6 +151,56 @@ class Build(unittest.TestCase):
         self.assertFalse(site.mentions("Phala-Network/kev", "Phala-Network/kev-other"))
 
 
+RELEASE = {"release": "demo/2026-12-01", "url": "https://example.com/r", "compose_hashes": {"usw9-aa": "a" * 64, "usw9-bb": "b" * 64},
+           "source_commit": "c" * 40, "os": {"name": "dstack-9"}, "model_revisions": ["d" * 40], "images": [
+               {"repository": "ghcr.io/us/engine", "tag": "v1", "digest": "sha256:" + "e" * 64,
+                "provenance": {"repository": "Us/engine", "workflow": ".github/workflows/r.yml", "ref": "refs/tags/v1", "commit": "f" * 40}},
+               {"repository": "docker.io/library/plain", "tag": "3", "digest": "sha256:" + "1" * 64, "provenance": None}]}
+DOCUMENT = {"schema": "releases/v2", "source": "s", "workloads": {"demo": {
+    "models": ["demo/<model>"], "accepted_version": 3, "accepted": [RELEASE],
+    "cvms": [{"cvm": "usw9-aa", "domains": ["demo.example.com"], "app_id": "1"}, {"cvm": "usw9-bb", "domains": ["two.example.com"], "app_id": "2"},
+             {"cvm": "usw9-cc", "domains": ["three.example.com"], "app_id": "3"}]}}}
+
+
+class Chains(unittest.TestCase):
+    def live(self):
+        result = json.loads(json.dumps(LIVE))
+        result["sessions"].append({"endpoint": "two.example.com", "model": "demo/<model>", "status": "unknown", "release": None,
+                                   "compose_hash": "9" * 64})
+        return result
+
+    def test_each_tracked_cvm_gets_a_verdict(self):
+        got = {chain["cvm"]: chain["verdict"] for chain in site.chains(DOCUMENT, self.live())}
+        self.assertEqual(got, {"usw9-aa": "match", "usw9-bb": "differs", "usw9-cc": "absent"})
+        self.assertEqual({chain["verdict"] for chain in site.chains(DOCUMENT, None)}, {"unobserved"})
+
+    def test_the_page_shows_where_a_chain_breaks(self):
+        page = site.page(site.working_files(), None, [], release_document=DOCUMENT, live_result=self.live(), dot=fake_dot)
+        self.assertIn("demo/&lt;model&gt;", page)
+        match = page[page.index('id="run-demo-usw9-aa"'):page.index('id="run-demo-usw9-bb"')]
+        self.assertIn("runs an accepted release", match)
+        self.assertNotIn('class="bad"', match)
+        self.assertIn("1 of 2 images carry a verified build attestation", match)
+        differs = page[page.index('id="run-demo-usw9-bb"'):page.index('id="run-demo-usw9-cc"')]
+        self.assertIn('class="bad"', differs)
+        self.assertIn("9" * 64, differs)
+        self.assertIn("b" * 64, differs)
+        self.assertIn("The gateway holds no session", page[page.index('id="run-demo-usw9-cc"'):])
+        self.assertIn('data-copy="task-demo-usw9-aa"', page)
+
+    def test_a_task_gives_an_agent_everything_it_needs_and_no_verdict_to_trust(self):
+        chain = next(chain for chain in site.chains(DOCUMENT, self.live()) if chain["cvm"] == "usw9-bb")
+        task = site.task_markdown(chain, "https://gateway.example.com")
+        for needed in ("https://gateway.example.com/v1/aci/sessions", "two.example.com", "accepted-releases.yml@refs/heads/main",
+                       "release-publish.yml@refs/tags/demo/2026-12-01", "tools/render.py hash demo", "nothing below is evidence"):
+            self.assertIn(needed, task)
+
+    def test_the_markdown_copy_puts_the_state_and_the_checks_before_the_specification(self):
+        markdown = site.page_markdown(site.working_files(), None, DOCUMENT, self.live())
+        self.assertLess(markdown.index("## Live comparison"), markdown.index("## Checks, one per tracked CVM"))
+        self.assertLess(markdown.index("### Check `demo`"), markdown.index("*The specification begins here.*"))
+
+
 class Revisions(unittest.TestCase):
     def test_each_past_revision_is_a_page_and_the_latest_is_the_site_root(self):
         files = site.working_files()
@@ -159,15 +211,15 @@ class Revisions(unittest.TestCase):
             site.build(tmp, revisions=history, dot=fake_dot)
             out = Path(tmp)
             latest = (out / "index.html").read_text()
-            self.assertIn("Current revision · aaaaaaaaaaaa", latest)
+            self.assertIn("Revision aaaaaaaaaaaa · Dec 1, 2026", latest)
             self.assertIn("release demo/2026-12-01", latest)
             self.assertIn('href="r/bbbbbbbbbbbb/"', latest)
             self.assertFalse((out / "r" / "aaaaaaaaaaaa").exists())
             past = (out / "r" / "bbbbbbbbbbbb" / "index.html").read_text()
             self.assertIn("An earlier wording.", past)
             self.assertIn("You are reading a past revision", past)
-            self.assertNotIn('id="live"', past)
-            self.assertIn("Past revision · bbbbbbbbbbbb", past)
+            self.assertNotIn('id="running"', past)
+            self.assertIn("Past revision bbbbbbbbbbbb", past)
             self.assertIn("An earlier wording.", (out / "r" / "bbbbbbbbbbbb" / "page.md").read_text())
             listed = json.loads((out / "revisions.json").read_text())["revisions"]
             self.assertEqual([entry["page"] for entry in listed], ["page.md", "r/bbbbbbbbbbbb/page.md"])

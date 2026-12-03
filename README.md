@@ -7,7 +7,7 @@ The claims Phala makes about its confidential inference, and the checks that com
 | [`specification/`](specification/README.md) | The claims: what is stated, at which level it can be checked, with what evidence and how. |
 | `tools/spec.py` | Validates the claims' data and generates their contract pages. |
 | `tools/live.py` | Compares the CVMs the gateway has verified with the releases `confidential-models` accepts. |
-| `tools/site.py` | Builds the static site: the specification as one document with its flowcharts, a page per repository and per past revision, and `page.md` (the whole page as Markdown, for an agent), `claims.json`, `releases.json`, `live.json`, `repos.json`, `revisions.json` and `llms.txt` for programs. Needs Graphviz. |
+| `tools/site.py` | Builds the static site. The page starts with what to hand to an agent, then shows what is running now as a chain of evidence per tracked CVM, the claims sorted by how far each can be checked, and every revision; diagrams, documents and repositories follow as reference. Also writes `page.md` (the whole page as Markdown), one check per CVM under `tasks/`, a page per repository and per past revision, and `claims.json`, `releases.json`, `live.json`, `repos.json`, `revisions.json` and `llms.txt` for programs. Needs Graphviz. |
 | `tools/md.py` | The Markdown renderer `site.py` uses. |
 | `tools/repo_releases.py` | Lists the releases of every public repository in `repos.json`, for the repository pages. |
 
