@@ -407,9 +407,9 @@ button:hover{border-color:var(--muted)}
 .steps{margin:10px auto 0;max-width:860px;padding-left:26px}.steps li{margin:5px 0}
 .key{display:flex;flex-wrap:wrap;gap:6px 20px;margin:18px 0 0;padding-top:12px;border-top:1px solid var(--line);font-size:13px;color:var(--muted)}
 .key span{display:flex;align-items:center;gap:7px}.sw{display:inline-block;width:20px;height:13px;border:1.5px solid var(--fg);border-radius:3px}
-.sw.repo{border-color:var(--info);background:color-mix(in srgb,var(--info) 10%,transparent)}.sw.box{border-color:var(--ok)}
-.sw.private{border-color:var(--muted);border-style:dashed}.sw.evidence{border-color:var(--warn);background:color-mix(in srgb,var(--warn) 10%,transparent)}
-.sw.party{border-color:var(--muted)}.bysubject{font-size:14px;color:var(--muted);margin:12px 0 0}
+.sw-repo{border-color:var(--info);background:color-mix(in srgb,var(--info) 10%,transparent)}.sw-box{border-color:var(--ok)}
+.sw-private{border-color:var(--muted);border-style:dashed}.sw-evidence{border-color:var(--warn);background:color-mix(in srgb,var(--warn) 10%,transparent)}
+.sw-party{border-color:var(--muted)}.bysubject{font-size:14px;color:var(--muted);margin:12px 0 0}
 .chips{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0 0}.chip{border:1px solid var(--line);border-radius:4px;padding:4px 10px;font-size:13px;text-decoration:none;color:var(--fg);background:var(--bg)}
 .chip span{color:var(--muted);margin-left:6px}.sub{font-size:13px;color:var(--muted);margin:14px 0 0}
 .groups{columns:2 420px;column-gap:16px;padding:16px}.group{break-inside:avoid;border:1px solid var(--line);margin:0 0 16px}
@@ -732,7 +732,7 @@ def page(files, revision, revisions, base="", release_document=None, live_result
             panels.append(f'<div class="flow{" on" if index == 0 else ""}" id="flow-{one["id"]}" role="tabpanel">'
                           f'<p class="note">{html.escape(one["summary"])}</p><div class="svg">{flow.svg(one)}</div>'
                           f'<ol class="steps">{steps}</ol></div>')
-        key = "".join(f'<span><i class="sw {kind}"></i>{html.escape(text)}</span>' for kind, text in KEY)
+        key = "".join(f'<span><i class="sw sw-{kind}"></i>{html.escape(text)}</span>' for kind, text in KEY)
         flows_html = (f'<section class="sec" id="flows"><header><h2>How it works</h2></header><div class="body pad">'
                       f'<div class="tabs" role="tablist">{"".join(tabs)}</div>{"".join(panels)}<div class="key">{key}</div></div></section>')
 
