@@ -2,11 +2,13 @@
 
 The trust model for Phala's confidential inference, and the checks that compare it with what is running.
 
-This repository is being built. What is here so far:
-
 | Path | Contents |
 | --- | --- |
+| [`specification/`](specification/README.md) | The trust model: what is stated, at which level it can be checked, with what evidence and how. |
+| `tools/spec.py` | Validates the model's data and generates its contract pages. |
 | `tools/live.py` | Compares the CVMs the gateway has verified with the releases `confidential-models` accepts. |
+
+Start with [specification/README.md](specification/README.md).
 
 ## Live comparison
 
