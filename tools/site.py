@@ -208,6 +208,8 @@ releases and live comparison.
 - /repos.json: every repository involved, and whether its code can reach protected data (`tcb`).
 - /releases.json: per workload, the accepted releases and the compose hash of each CVM in them.
 - /live.json: the last comparison of what the gateway verified with the accepted releases.
+- /tasks/<workload>.md: one check to carry out, per tracked workload.
+- /repo-releases.json: the releases of each repository, and every public repository of the organisations.
 - /revisions.json: every revision of the specification; /r/<revision>/page.md is the page as it was.
 
 ## Levels
@@ -439,9 +441,8 @@ dialog h4{font-size:12px;letter-spacing:.06em;text-transform:uppercase;color:var
 .agent{margin:24px 0 0;border:2px solid var(--ok);border-radius:6px;background:var(--card);padding:20px 22px}
 .agent h2{font-size:18px;margin:0 0 6px}.agent p{margin:6px 0;max-width:820px}.agent .acts{display:flex;flex-wrap:wrap;gap:10px 16px;align-items:center;margin:14px 0 6px}
 button.primary{background:var(--lime);border-color:var(--lime);color:#101310;font-weight:600;padding:9px 18px;font-size:15px}
-.agent ol{margin:6px 0 0;color:var(--muted);font-size:14px}
-.step{display:flex;gap:14px;align-items:baseline;margin:36px 0 0}.step .n{flex:none;width:30px;height:30px;border-radius:50%;border:1.5px solid var(--fg);display:flex;align-items:center;justify-content:center;font-weight:700}
-.step h2{font-size:20px;margin:0}.step p{margin:2px 0 0;color:var(--muted);font-size:14px}
+.agent .note{max-width:820px}
+.step{margin:40px 0 0}.step h2{font-size:22px;margin:0}.step p{margin:2px 0 0;color:var(--muted);font-size:14px}
 .card{background:var(--card);border:1px solid var(--line);border-radius:6px;margin:14px 0 0;padding:16px 20px}
 .card.runs{padding:0}.runhead,.run>summary{display:grid;grid-template-columns:minmax(220px,2fr) minmax(150px,1fr) minmax(190px,1fr) minmax(200px,1.4fr);gap:6px 16px;align-items:center;padding:12px 20px}
 .runhead{font-size:12px;letter-spacing:.05em;text-transform:uppercase;color:var(--muted);border-bottom:1px solid var(--line)}
@@ -606,7 +607,7 @@ VERDICT_ONE = {"match": ("accepted", "matches"), "differs": ("unknown", "differs
                "unobserved": ("untracked", "not observed")}
 
 
-def chain_html(chain, gateway, base, unfolded=True):
+def chain_html(chain, gateway, base):
     """One tracked workload: a row that says whether its CVMs run the accepted release, and opens into the evidence."""
     kind, verdict = VERDICT[chain["verdict"]]
     release = chain["release"]
@@ -657,7 +658,7 @@ def chain_html(chain, gateway, base, unfolded=True):
                     for state, title, text, how in steps)
     task = html.escape(task_markdown(chain, gateway), quote=False)
     tag = code(release["release"]) if release else "none accepted"
-    return (f'<details class="run" id="run-{html.escape(key)}"{" open" if unfolded else ""}><summary>'
+    return (f'<details class="run" id="run-{html.escape(key)}"><summary>'
             f'<b>{html.escape(", ".join(chain["models"]))}</b><span>{good} of {len(chain["cvms"])} CVMs</span>'
             f'<span class="status {kind}">{verdict}</span><span class="rel">{tag}</span></summary>'
             f'<div class="inside"><ol class="chain">{items}</ol><p><button type="button" data-copy="task-{html.escape(key)}">'
@@ -672,7 +673,7 @@ def running_html(release_document, live_result, base):
     parts = []
     if found:
         good = sum(chain["verdict"] == "match" for chain in found)
-        rows = "".join(chain_html(chain, gateway, base, unfolded=len(found) == 1) for chain in found)
+        rows = "".join(chain_html(chain, gateway, base) for chain in found)
         parts.append(f'<div class="card runs"><div class="runhead"><span>Model</span><span>CVMs on the accepted release</span>'
                      f'<span>Status</span><span>Accepted release</span></div>{rows}</div>'
                      f'<p class="note">{good} of {len(found)} tracked models run an accepted release on every CVM. Open a row for its evidence.</p>')
@@ -763,14 +764,6 @@ def page(files, revision, revisions, base="", release_document=None, live_result
     in_tcb = sum(repo["tcb"] for repo in repos["repos"])
     everything = inventory_html(repos, repo_releases, repo_href if repo_pages else None)
 
-    files_for_programs = [("page.md", "this page as one Markdown file"), (f"{base}llms.txt", "where a program should start"),
-                          (f"{base}claims.json", "every claim with its evidence and check"),
-                          (f"{base}releases.json", "accepted releases, their compose hashes and images"),
-                          (f"{base}live.json", "the last live comparison"), (f"{base}repos.json", "the repositories involved"),
-                          (f"{base}repo-releases.json", "the releases of each repository"),
-                          (f"{base}revisions.json", "every revision of this specification")]
-    file_list = "".join(f'<li><a href="{href}"><code>/{href.removeprefix(base)}</code></a> {text}</li>' for href, text in files_for_programs)
-
     if revision:
         chip = f'{"Revision" if latest else "Past revision"} {revision["revision"]} · {date(revision["at"])}'
     else:
@@ -779,8 +772,7 @@ def page(files, revision, revisions, base="", release_document=None, live_result
                               f'<a href="{base}">latest revision</a>.</div>')
     markdown = page_markdown(files, revision, release_document if latest else None, live_result if latest else None,
                              repo_releases if latest else None)
-    steps = "".join(f"<li>{md.inline(step)}</li>" for step in AGENT_STEPS)
-    step_running = (f'<div class="step" id="running"><span class="n">1</span><div><h2>What is running now</h2><p>Whether each model runs '
+    step_running = (f'<div class="step" id="running"><div><h2>What is running now</h2><p>Whether each model runs '
                     'what Phala accepted. Open a row for the evidence, down to the source of its images, and a check to hand to your agent.</p></div></div>'
                     f"{running}") if latest else ""
     return f"""<!doctype html>
@@ -799,21 +791,22 @@ paste it into your own AI agent. It gets every claim with its evidence and the s
 has accepted, and what the gateway reports right now. Ask it to run the checks and tell you what passed.</p>
 <div class="acts"><button class="primary" type="button" data-copy="page-md">Copy page as Markdown</button>
 <a href="page.md">or fetch <code>page.md</code></a></div>
-<p class="note">What it will do:</p><ol>{steps}</ol>
+<p class="note">It will verify the gateway, read what the gateway has verified, check the signatures of the releases and recompute
+their hashes from source, and report the claims that rest on Phala's word as not checked.</p>
 <noscript><p>The copy buttons need a script. Without it, use <a href="page.md">page.md</a>.</p></noscript></section>
 
 {step_running}
 
-<div class="step" id="claims"><span class="n">{2 if latest else 1}</span><div><h2>What you can check, and what you must take on trust</h2>
+<div class="step" id="claims"><div><h2>What you can check, and what you must take on trust</h2>
 <p>{len(claims["claims"])} claims. Each says how far it can be checked; open a subject to read them with their evidence and steps.</p></div></div>
 <div class="cols">{tiles}</div>
 <div class="card rows">{"".join(subjects)}</div>
 
-<div class="step" id="changes"><span class="n">{3 if latest else 2}</span><div><h2>What changed, and when</h2>
+<div class="step" id="changes"><div><h2>What changed, and when</h2>
 <p>Every change to the claims, repositories or text is a revision. Each can be read as it was.</p></div></div>
 <div class="card">{changes_html(revisions, revision, base)}</div>
 
-<div class="ref" id="reference"><h2>Reference</h2><p>Background for the three steps above.</p></div>
+<div class="ref" id="reference"><h2>Reference</h2></div>
 
 {flows_html}
 
@@ -823,9 +816,8 @@ has accepted, and what the gateway reports right now. Ask it to run the checks a
 their code runs where it can reach protected data, so a release of one can change what is true of the service.</p></header>
 <div class="groups">{"".join(group_cards)}</div>{everything}</section>
 
-<section class="sec" id="programs"><header><h2>Files for programs</h2></header><div class="body pad"><ul>{file_list}</ul></div></section>
-
-<footer>Built from <a href="{SELF_URL}">{SELF_URL.removeprefix('https://')}</a>. Workload sources and releases:
+<footer>For programs: <a href="{base}llms.txt"><code>llms.txt</code></a> lists this site's machine-readable files.
+Built from <a href="{SELF_URL}">{SELF_URL.removeprefix('https://')}</a>. Workload sources and releases:
 <a href="{MODELS_URL}">{MODELS_URL.removeprefix('https://')}</a>.</footer>
 </main>
 {"".join(sheets)}

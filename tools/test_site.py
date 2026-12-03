@@ -177,6 +177,7 @@ class Chains(unittest.TestCase):
     def test_a_model_is_one_row_that_opens_into_its_evidence(self):
         page = site.page(site.working_files(), None, [], release_document=DOCUMENT, live_result=self.live())
         self.assertEqual(page.count('<details class="run"'), 1)
+        self.assertNotIn('<details class="run" id="run-demo" open', page)  # a row opens only when asked to
         row = page[page.index('id="run-demo"'):page.index("</details>", page.index('id="run-demo"'))]
         self.assertIn("demo/&lt;model&gt;", row)
         self.assertIn("1 of 3 CVMs", row)
@@ -193,7 +194,6 @@ class Chains(unittest.TestCase):
         many["workloads"]["other"] = dict(many["workloads"]["demo"], cvms=[{"cvm": "usw9-aa", "domains": ["demo.example.com"], "app_id": "1"}])
         page = site.page(site.working_files(), None, [], release_document=many, live_result=self.live())
         self.assertEqual(page.count('<details class="run"'), 2)
-        self.assertNotIn('<details class="run" id="run-demo" open', page)
         self.assertIn("1 of 2 tracked models run an accepted release on every CVM", page)
 
     def test_a_task_gives_an_agent_everything_it_needs_and_no_verdict_to_trust(self):
@@ -223,6 +223,13 @@ class Chains(unittest.TestCase):
         for classes in swatches:
             for name in classes.split():
                 self.assertTrue(name == "sw" or name.startswith("sw-"), name)
+
+    def test_sections_carry_no_numbers_and_the_data_files_are_one_line_in_the_footer(self):
+        page = site.page(site.working_files(), None, [])
+        self.assertNotIn('class="n">1<', page)
+        self.assertNotIn("Files for programs", page)
+        footer = page[page.index("<footer>"):page.index("</footer>")]
+        self.assertIn('href="llms.txt"', footer)
 
     def test_no_id_is_used_twice(self):
         page = site.page(site.working_files(), None, [], release_document=DOCUMENT, live_result=self.live())
