@@ -187,6 +187,19 @@ class Chains(unittest.TestCase):
         self.assertEqual(box.count("<button"), 4)  # the whole page, and one check per tracked CVM
         self.assertNotIn("{", site.re.sub(r"<[^>]+>", "", box))
 
+    def test_the_claims_step_is_three_numbers_and_one_row_per_subject(self):
+        page = site.page(site.working_files(), None, [])
+        claims = json.loads(site.working_files()["claims.json"])
+        step = page[page.index('id="claims"'):page.index('id="changes"')]
+        self.assertEqual(step.count('class="col '), 3)
+        self.assertEqual(step.count('class="row"'), len(claims["subjects"]))
+        self.assertNotIn(claims["claims"][0]["claim"], step)  # the statements are one click away, not all on the page
+
+    def test_no_id_is_used_twice(self):
+        page = site.page(site.working_files(), None, [], release_document=DOCUMENT, live_result=self.live())
+        ids = site.re.findall(r' id="([^"]+)"', page)
+        self.assertEqual(sorted(set(ids)), sorted(ids))
+
     def test_no_python_value_leaks_into_the_page(self):
         page = site.page(site.working_files(), None, [], release_document=DOCUMENT, live_result=self.live())
         visible = site.re.sub(r"<(script|style)\b.*?</\1>", "", page, flags=site.re.S)
