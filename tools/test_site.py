@@ -153,7 +153,7 @@ RELEASE = {"release": "demo/2026-12-01", "url": "https://example.com/r", "compos
                 "provenance": {"repository": "Us/engine", "workflow": ".github/workflows/r.yml", "ref": "refs/tags/v1", "commit": "f" * 40}},
                {"repository": "docker.io/library/plain", "tag": "3", "digest": "sha256:" + "1" * 64, "provenance": None}]}
 DOCUMENT = {"schema": "releases/v2", "source": "s", "workloads": {"demo": {
-    "models": ["demo/<model>"], "accepted_version": 3, "accepted": [RELEASE],
+    "models": ["demo/<model>"], "accepted_sequence": 3, "enforce": False, "accepted": [RELEASE],
     "cvms": [{"cvm": "usw9-aa", "domains": ["demo.example.com"], "app_id": "1"}, {"cvm": "usw9-bb", "domains": ["two.example.com"], "app_id": "2"},
              {"cvm": "usw9-cc", "domains": ["three.example.com"], "app_id": "3"}]}}}
 

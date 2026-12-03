@@ -122,7 +122,7 @@ Every Phala-operated CVM the gateway forwards to runs a compose from an accepted
 **Evidence**
 
 - https://inference.phala.com/v1/aci/sessions
-- https://github.com/Phala-Network/confidential-models: each workload's accepted-releases.json
+- https://github.com/Phala-Network/confidential-models: accepted-releases.json
 - The hourly comparison in this repository (tools/live.py)
 
 **Check**

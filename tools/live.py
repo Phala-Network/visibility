@@ -13,7 +13,7 @@ looks it up in PATH, a clone of confidential-models with its tags:
     untracked      the endpoint belongs to no workload in confidential-models
 
 Hashes are recomputed from the tagged source with that tag's own renderer, so this does not depend on release
-assets. Each accepted-releases.json must carry the signature that confidential-models' accepted-releases
+assets. accepted-releases.json must carry the signature that confidential-models' accepted-releases
 workflow makes on its default branch (checked with `gh attestation verify`, which needs the GitHub CLI and a
 token). The session list is trusted as served: check the
 gateway's own attestation first.
@@ -76,24 +76,31 @@ def signed_on_main(path):
 def load_models(models, verify=signed_on_main):
     """Per workload: its CVMs' domains, its accepted tags, and every release tag's {cvm: compose hash}.
 
-    `verify` is called with each accepted-releases.json and raises if its signature does not hold.
+    The accepted tags come from accepted-releases.json at the root of the clone. `verify` is called with that file
+    and raises if its signature does not hold. The compose hashes the file states are compared with the ones this
+    renders from each tag.
     """
     models = Path(models)
     tags = git(models, "tag", "--list").split()
+    listing = models / "accepted-releases.json"
+    verify(listing)
+    accepted = json.loads(listing.read_text())
     workloads = {}
     for path in sorted((models / "workloads").glob("*/workload.json")):
         name = path.parent.name
         workload = json.loads(path.read_text())
-        verify(path.parent / "accepted-releases.json")
-        accepted = json.loads((path.parent / "accepted-releases.json").read_text())
+        entry = accepted["workloads"].get(name, {"releases": [], "enforce": False})
         releases = {tag: rendered_at(models, tag, name) for tag in tags if tag.startswith(name + "/")}
-        missing = sorted(set(accepted["releases"]) - set(releases))
-        if missing:
-            raise LiveError(f"{name}: accepted tags {missing} do not exist in the clone; fetch tags")
+        for release in entry["releases"]:
+            if release["release"] not in releases:
+                raise LiveError(f"{name}: accepted tag {release['release']} does not exist in the clone; fetch tags")
+            if release["compose_hashes"] != releases[release["release"]]:
+                raise LiveError(f"{name}: the accepted list states hashes for {release['release']} that its source does not render")
         workloads[name] = {
             "domains": {domain: cvm["cvm"] for cvm in workload["cvms"] for domain in cvm["domains"]},
-            "accepted": accepted["releases"],
-            "accepted_version": accepted["version"],
+            "accepted": [release["release"] for release in entry["releases"]],
+            "accepted_sequence": accepted["sequence"],
+            "enforce": entry["enforce"],
             "releases": releases,
         }
     return workloads
@@ -144,7 +151,8 @@ def compare(document, workloads, gateway, now=None):
         "observed_at": (now or datetime.datetime.now(datetime.timezone.utc)).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "gateway": gateway,
         "source": "/v1/aci/sessions as served; the gateway's own attestation is checked separately",
-        "workloads": {name: {"accepted": workload["accepted"], "accepted_version": workload["accepted_version"]}
+        "workloads": {name: {"accepted": workload["accepted"], "accepted_sequence": workload["accepted_sequence"],
+                             "enforce": workload["enforce"]}
                       for name, workload in workloads.items()},
         "counts": counts,
         "no_session": silent,

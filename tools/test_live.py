@@ -13,7 +13,7 @@ import live
 A, B, C = "a" * 64, "b" * 64, "c" * 64
 WORKLOADS = {"demo": {
     "domains": {"demo.usw9-aa.example.com": "usw9-aa", "demo.usw9-bb.example.com": "usw9-bb"},
-    "accepted": ["demo/2026-12-02"], "accepted_version": 3,
+    "accepted": ["demo/2026-12-02"], "accepted_sequence": 3, "enforce": False,
     "releases": {"demo/2026-12-01": {"usw9-aa": A, "usw9-bb": A}, "demo/2026-12-02": {"usw9-aa": B, "usw9-bb": C}},
 }}
 
@@ -63,9 +63,11 @@ class LoadModels(unittest.TestCase):
         directory = Path(tmp) / "workloads" / "demo"
         directory.mkdir(parents=True)
         (directory / "workload.json").write_text(json.dumps({"cvms": [{"cvm": "usw9-aa", "domains": ["demo.example.com"]}]}))
-        (directory / "accepted-releases.json").write_text(json.dumps({"version": 1, "releases": []}))
+        listing = Path(tmp) / "accepted-releases.json"
+        listing.write_text(json.dumps({"schema": "accepted-releases/v2", "sequence": 7, "workloads": {
+            "demo": {"models": ["demo/model"], "enforce": True, "releases": []}}}))
         subprocess.run(["git", "init", "-q", tmp], check=True)
-        return directory / "accepted-releases.json"
+        return listing
 
     def test_the_list_is_checked_before_it_is_read(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -74,6 +76,22 @@ class LoadModels(unittest.TestCase):
             got = live.load_models(tmp, seen.append)
             self.assertEqual(seen, [path])
             self.assertEqual(got["demo"]["accepted"], [])
+            self.assertEqual((got["demo"]["accepted_sequence"], got["demo"]["enforce"]), (7, True))
+
+    def test_a_workload_the_list_does_not_name_has_nothing_accepted(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            listing = self.clone(tmp)
+            listing.write_text(json.dumps({"schema": "accepted-releases/v2", "sequence": 1, "workloads": {}}))
+            got = live.load_models(tmp, lambda path: None)
+            self.assertEqual((got["demo"]["accepted"], got["demo"]["enforce"]), ([], False))
+
+    def test_a_tag_the_list_names_must_exist(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            listing = self.clone(tmp)
+            listing.write_text(json.dumps({"schema": "accepted-releases/v2", "sequence": 1, "workloads": {"demo": {
+                "models": [], "enforce": False, "releases": [{"release": "demo/2026-12-01", "compose_hashes": {}}]}}}))
+            with self.assertRaises(live.LiveError):
+                live.load_models(tmp, lambda path: None)
 
     def test_an_unsigned_list_stops_the_comparison(self):
         def refuse(path):

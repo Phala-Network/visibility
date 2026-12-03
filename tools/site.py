@@ -117,7 +117,8 @@ def releases(models, measurements=signed_measurements):
         out[name] = {
             "models": document["models"],
             "cvms": [{"cvm": cvm["cvm"], "domains": cvm["domains"], "app_id": cvm["app_id"]} for cvm in document["cvms"]],
-            "accepted_version": workload["accepted_version"],
+            "accepted_sequence": workload["accepted_sequence"],
+            "enforce": workload["enforce"],
             "accepted": accepted,
         }
     return {"schema": "releases/v2", "source": MODELS_URL, "workloads": out}
@@ -145,7 +146,7 @@ def chains(release_document, live_result):
                          "release": (matched or release or {}).get("release")})
         verdict = next((kind for kind in ("differs", "absent", "unobserved") if any(c["verdict"] == kind for c in cvms)), "match")
         out.append({"workload": name, "models": workload["models"], "cvms": cvms, "verdict": verdict,
-                    "accepted_version": workload["accepted_version"], "release": release})
+                    "accepted_sequence": workload["accepted_sequence"], "release": release})
     return out
 
 
@@ -164,7 +165,7 @@ def task_markdown(chain, gateway):
              "(specification/claims.json) list the full steps.",
              f"2. Read what the gateway verified: `curl -s {gateway}/v1/aci/sessions`. For each endpoint above, find the session "
              "whose `endpoint` it is and note its `claims.extra.compose_hash`. A session's `endpoint` is `https://` followed by the endpoint.",
-             f"3. Get the accepted list: `workloads/{name}/accepted-releases.json` on the default branch of {MODELS_URL}. Verify it: "
+             f"3. Get the accepted list: `accepted-releases.json` at the root of the default branch of {MODELS_URL}; the releases of this workload are under `workloads.{name}`. Verify the file: "
              f"`gh attestation verify accepted-releases.json -R {repository} --cert-identity "
              f"{MODELS_URL}/.github/workflows/accepted-releases.yml@refs/heads/main --deny-self-hosted-runners`."]
     if release:
@@ -300,7 +301,7 @@ def state_markdown(release_document, live_result):
     if release_document:
         lines = ["## Accepted releases", ""]
         for name, workload in release_document["workloads"].items():
-            lines.append(f"- `{name}` (accepted list version {workload['accepted_version']}), serving "
+            lines.append(f"- `{name}` (accepted list sequence {workload['accepted_sequence']}), serving "
                          + ", ".join(f"`{model}`" for model in workload["models"]))
             for entry in workload["accepted"]:
                 lines.append(f"  - `{entry['release']}`: " + ", ".join(f"{cvm} `{digest}`" for cvm, digest in entry["compose_hashes"].items()))
@@ -369,7 +370,7 @@ def releases_html(document):
             + "".join(f"<li>{html.escape(cvm)}: <code>{digest}</code></li>" for cvm, digest in entry["compose_hashes"].items())
             + "</ul></li>" for entry in workload["accepted"]) or "<li>none</li>"
         blocks.append(f'<article class="workload"><header><code>{html.escape(name)}</code>'
-                      f'<span>accepted list version {workload["accepted_version"]}</span></header>'
+                      f'<span>accepted list sequence {workload["accepted_sequence"]}</span></header>'
                       "<p>Serves " + ", ".join(f"<code>{html.escape(model)}</code>" for model in workload["models"]) + ".</p>"
                       f"<h4>Accepted releases</h4><ul>{accepted}</ul></article>")
     return "".join(blocks)
@@ -633,7 +634,7 @@ def chain_html(chain, gateway, base):
     if release:
         steps.append(("ok", "The release is signed and on the accepted list",
                       f'<a href="{html.escape(release["url"])}">{code(release["release"])}</a>, built from commit '
-                      f'{code(release["source_commit"][:12])}. Accepted list version {chain["accepted_version"]}. '
+                      f'{code(release["source_commit"][:12])}. Accepted list sequence {chain["accepted_sequence"]}. '
                       "Both signatures were verified when this page was built.",
                       "<code>gh attestation verify measurements.json</code> with the release workflow's identity at that tag."))
         rows, attested = [], 0
