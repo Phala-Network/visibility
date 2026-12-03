@@ -30,8 +30,8 @@ Some models are served by other confidential-inference providers. The gateway ve
 
 **Evidence**
 
-- `providers` in <https://inference.phala.com/v1/models>
-- <https://github.com/Dstack-TEE/private-ai-gateway/tree/main/docs/providers>
+- `providers` in https://inference.phala.com/v1/models
+- https://github.com/Dstack-TEE/private-ai-gateway/tree/main/docs/providers
 
 **Check**
 
@@ -53,7 +53,7 @@ Phala-operated workloads that are served but not yet in confidential-models are 
 
 **Check**
 
-1. Run tools/live.py.
+1. Run tools/live.py as in gateway/upstream-in-accepted-release.
 
 **Limits**
 

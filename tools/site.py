@@ -159,11 +159,11 @@ def task_markdown(chain, gateway):
              f"Find out whether the confidential VMs that serve {', '.join(f'`{model}`' for model in chain['models'])} "
              f"run a release Phala has accepted. Their endpoints: {endpoints}. Report every step as passed, failed or not checked, "
              "with the values you observed. Recompute every value yourself: nothing below is evidence.", "",
-             "1. Verify the gateway. Fetch `" + gateway + "/v1/aci/attestation?nonce=<fresh>`, verify the TDX quote and its "
+             "1. Verify the gateway. Fetch `" + gateway + "/v1/aci/attestation?nonce=NONCE` with a nonce you chose (32 random bytes in hex), verify the TDX quote and its "
              f"collateral, and check that the TLS key you connected to is the one the report binds. The claims `gateway/*` in {SELF_URL} "
              "(specification/claims.json) list the full steps.",
              f"2. Read what the gateway verified: `curl -s {gateway}/v1/aci/sessions`. For each endpoint above, find the session "
-             "whose `endpoint` it is and note its `compose_hash`.",
+             "whose `endpoint` it is and note its `claims.extra.compose_hash`. A session's `endpoint` is `https://` followed by the endpoint.",
              f"3. Get the accepted list: `workloads/{name}/accepted-releases.json` on the default branch of {MODELS_URL}. Verify it: "
              f"`gh attestation verify accepted-releases.json -R {repository} --cert-identity "
              f"{MODELS_URL}/.github/workflows/accepted-releases.yml@refs/heads/main --deny-self-hosted-runners`."]
@@ -174,10 +174,10 @@ def task_markdown(chain, gateway):
                   f"measurements.json -R {repository} --cert-identity {MODELS_URL}/.github/workflows/release-publish.yml@refs/tags/{tag} "
                   "--deny-self-hosted-runners`.",
                   f"5. Recompute the compose hashes from source: check out the tag and run `python3 tools/render.py hash {name}`. Each "
-                  "must equal that CVM's `compose_hash` in `measurements.json`, and `sha256sum app-compose.<cvm>.json` of the release asset.",
+                  "must equal that CVM's `compose_hash` in `measurements.json`, and the SHA-256 of the release asset `app-compose.CVM.json` (`sha256sum`, or `shasum -a 256` on macOS).",
                   "6. Compare each CVM's hash with the one from step 2. Equal means that CVM runs the accepted release.",
                   "7. For every image in `measurements.json` that has a `provenance`, verify its build: `gh attestation verify "
-                  "oci://<repository>@<digest> -R <provenance.repository> --deny-self-hosted-runners`. An image without one is pinned "
+                  "oci://REPOSITORY@DIGEST -R PROVENANCE_REPOSITORY --deny-self-hosted-runners`, with the three values from that image's entry. An image without one is pinned "
                   "by digest only; report it as such."]
     else:
         lines.append("4. The list held no release when this was written. If it still holds none, report that nothing is accepted.")
@@ -647,7 +647,7 @@ def chain_html(chain, gateway, base):
         steps.append(("ok" if attested == total else "part", "Its images are pinned by digest",
                       f"{attested} of {total} also carry a verified build attestation, which names the source they were built from. "
                       f'The rest are third-party images.<div class="scroll"><table><tbody>{"".join(rows)}</tbody></table></div>',
-                      "<code>gh attestation verify oci://&lt;image&gt;@&lt;digest&gt; -R &lt;source repository&gt;</code>"))
+                      "<code>gh attestation verify oci://IMAGE@DIGEST -R SOURCE_REPOSITORY</code>"))
         steps.append(("ok", "Model weights and OS image are pinned",
                       "Weights at revision " + ", ".join(code(revision[:12]) for revision in release["model_revisions"])
                       + f"; OS image {code(release['os']['name'])}.", "Both are in the measured compose and in <code>measurements.json</code>."))

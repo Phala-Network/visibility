@@ -79,21 +79,17 @@ def problems(claims, repos):
     return found
 
 
-def linked(text):
-    return re.sub(r"(?<![\w(/`])(https://[^\s)]+[^\s).,;:])", r"<\1>", text)
-
-
 def render(subject, claims):
     info = claims["subjects"][subject]
     lines = [f"# {info['title']}", "", "<!-- Generated from ../claims.json by tools/spec.py. Edit the data, not this page. -->", "",
-             linked(info["intro"]), ""]
+             info["intro"], ""]
     for claim in (c for c in claims["claims"] if c["id"].split("/")[0] == subject):
         lines += [f"## `{claim['id']}`", "", claim["claim"], "", f"**Level:** `{claim['level']}`. {LEVEL_TEXT[claim['level']]}", "",
-                  "**Evidence**", ""] + [f"- {linked(item)}" for item in claim["evidence"]] + [""]
+                  "**Evidence**", ""] + [f"- {item}" for item in claim["evidence"]] + [""]
         if claim["check"]:
-            lines += ["**Check**", ""] + [f"{number}. {linked(item)}" for number, item in enumerate(claim["check"], 1)] + [""]
+            lines += ["**Check**", ""] + [f"{number}. {item}" for number, item in enumerate(claim["check"], 1)] + [""]
         if claim["limits"]:
-            lines += ["**Limits**", ""] + [f"- {linked(item)}" for item in claim["limits"]] + [""]
+            lines += ["**Limits**", ""] + [f"- {item}" for item in claim["limits"]] + [""]
     return "\n".join(lines)
 
 

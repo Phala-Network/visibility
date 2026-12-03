@@ -12,8 +12,8 @@ The release workflow renders, verifies image provenance, signs and publishes, an
 
 **Evidence**
 
-- <https://github.com/Phala-Network/confidential-models/blob/main/.github/workflows/release.yml>
-- <https://github.com/Phala-Network/confidential-models/blob/main/.github/workflows/release-publish.yml>
+- https://github.com/Phala-Network/confidential-models/blob/main/.github/workflows/release.yml
+- https://github.com/Phala-Network/confidential-models/blob/main/.github/workflows/release-publish.yml
 
 **Check**
 
@@ -27,7 +27,7 @@ The workflows reference third-party actions by commit, not by a tag that can mov
 
 **Evidence**
 
-- <https://github.com/Phala-Network/confidential-models/tree/main/.github/workflows>
+- https://github.com/Phala-Network/confidential-models/tree/main/.github/workflows
 
 **Check**
 
@@ -41,12 +41,12 @@ Which releases of a workload stand is a list signed on the main branch, and its 
 
 **Evidence**
 
-- <https://github.com/Phala-Network/confidential-models>: workloads/<workload>/accepted-releases.json and its attestation
-- <https://github.com/Phala-Network/confidential-models/blob/main/tools/accepted.py>
+- https://github.com/Phala-Network/confidential-models: workloads/WORKLOAD/accepted-releases.json and its attestation
+- https://github.com/Phala-Network/confidential-models/blob/main/tools/accepted.py
 
 **Check**
 
-1. `gh attestation verify workloads/<workload>/accepted-releases.json -R Phala-Network/confidential-models --cert-identity <https://github.com/Phala-Network/confidential-models/.github/workflows/accepted-releases.yml@refs/heads/main> --deny-self-hosted-runners`
+1. `gh attestation verify workloads/WORKLOAD/accepted-releases.json -R Phala-Network/confidential-models --cert-identity https://github.com/Phala-Network/confidential-models/.github/workflows/accepted-releases.yml@refs/heads/main --deny-self-hosted-runners`. Exit status 0 means verified.
 2. Keep the highest version you have seen and refuse a lower one.
 
 **Limits**

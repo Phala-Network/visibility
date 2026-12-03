@@ -12,7 +12,7 @@
       "group": "Gateway",
       "source": "public",
       "tcb": true,
-      "role": "Gateway source. Releases tagged gateway-prod-* carry the gateway CVM's measurements."
+      "role": "Gateway source. Releases tagged gateway-stable-* carry the gateway CVM's measurements."
     },
     {
       "repository": "redpill-ai/private-ai-launcher",

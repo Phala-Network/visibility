@@ -28,18 +28,19 @@
       "level": "cryptographic",
       "claim": "The gateway CVM runs the app-compose of a published gateway release. That compose pins the launcher image by digest and the gateway source by commit.",
       "evidence": [
-        "https://inference.phala.com/v1/aci/attestation?nonce=<fresh>",
-        "Releases tagged gateway-prod-* of Dstack-TEE/private-ai-gateway: measurements.json, app_compose.json"
+        "https://inference.phala.com/v1/aci/attestation?nonce=NONCE, with NONCE 32 random bytes in hex that you chose",
+        "Releases of Dstack-TEE/private-ai-gateway tagged gateway-stable-* (earlier ones gateway-prod-*): measurements.json, app_compose.json"
       ],
       "check": [
-        "Fetch the attestation with a fresh nonce and verify the TDX quote and its collateral.",
-        "Replay the event log into RTMR0-3 and compare with the quote.",
-        "Check that SHA-256 of the reported app_compose equals the compose-hash event.",
-        "Compare the measurements with the release's measurements.json, and the TLS key the server presented with the one the report binds.",
-        "The gateway's own tool does the comparison: https://github.com/Dstack-TEE/private-ai-gateway/blob/main/docs/gateway-measurements.md"
+        "Fetch the attestation with a fresh nonce. Verify the TDX quote in `attestation.evidence` with a TDX quote verifier, including its collateral (TCB info, QE identity, revocation lists). https://github.com/Phala-Network/dcap-qvl is one such verifier. Checking only the quote's signature chain by hand leaves the collateral unchecked.",
+        "Nonce: SHA-256 of the exact bytes `{\"keyset_digest\":\"DIGEST\",\"nonce\":\"NONCE\",\"purpose\":\"aci.report_data.v1\"}`, with DIGEST the report's `workload_keyset_digest`, must equal `attestation.report_data` and the first 32 bytes of the quote's report data. The other 32 bytes are zero. https://github.com/Dstack-TEE/private-ai-gateway/blob/main/docs/e2ee-v2.1-migration.md gives the full procedure.",
+        "TLS key: SHA-256 of the DER public key (SPKI) of the certificate you connected to must equal `attestation.evidence.downstream_tls_binding.spki_sha256`. With openssl: `openssl s_client -connect inference.phala.com:443 </dev/null 2>/dev/null | openssl x509 -pubkey -noout | openssl pkey -pubin -outform DER | openssl dgst -sha256`.",
+        "Replay `evidence.event_log` into RTMR0-3 (each event extends its register: new = SHA-384(old || digest)) and compare with the quote. The event format is dstack's; a port is in the gateway repository at clients/verifier-ts/src/dstack-event-log.ts.",
+        "Check that SHA-256 of `evidence.app_compose` equals the compose-hash event.",
+        "Find the gateway release whose measurements.json has that compose hash and compare the other measurements. The gateway's own tool compares measurements only, not the quote, the nonce or the TLS key: https://github.com/Dstack-TEE/private-ai-gateway/blob/main/docs/gateway-measurements.md"
       ],
       "limits": [
-        "The release assets are attached by a maintainer and are not signed.",
+        "The release assets are attached by a maintainer and are not signed; `gh attestation verify` finds nothing for them.",
         "The launcher image is built reproducibly but carries no build attestation yet; checking it means rebuilding it."
       ]
     },
@@ -48,13 +49,12 @@
       "level": "cryptographic",
       "claim": "On inference.phala.com the gateway serves only models with an attested deployment, and requires upstream verification for every inference request whatever the client asks.",
       "evidence": [
-        "`allow_non_tee_domains` in the gateway configuration inside the measured app_compose: every hostname it does not list is TEE-only",
-        "`service_capabilities.tee_only` in the attestation report requested through that hostname"
+        "`service_capabilities.tee_only` in the attestation report requested through that hostname",
+        "The gateway's static setting `allow_non_tee_domains`, whose default is empty: every hostname it does not list is TEE-only"
       ],
       "check": [
         "Verify gateway/measured-compose.",
-        "Request the attestation report through the hostname you connect to and confirm `service_capabilities.tee_only` is true.",
-        "Read the gateway configuration in the reported app_compose and confirm `allow_non_tee_domains` does not list that hostname.",
+        "Request the attestation report through the hostname you connect to and confirm `service_capabilities.tee_only` is true. The report is produced by the measured gateway, so this is its own statement about that hostname.",
         "What the setting enforces: https://github.com/Dstack-TEE/private-ai-gateway/blob/main/docs/configuration-reference.md#tee-only-hostnames"
       ],
       "limits": [
@@ -122,7 +122,7 @@
         "The hourly comparison in this repository (tools/live.py)"
       ],
       "check": [
-        "Run tools/live.py against a clone of confidential-models: it compares every Phala session's attested compose hash with the accepted releases."
+        "Clone https://github.com/Phala-Network/confidential-models with its tags and this repository, then run `python3 tools/live.py --models PATH_TO_THE_CLONE`. It compares every Phala session's attested compose hash with the accepted releases and exits 1 when one differs."
       ],
       "limits": [
         "The gateway does not enforce this itself today. It takes its list of upstreams, and any compose hash it should require of them, from a service outside the CVM, so that list is not in the gateway's quote.",
@@ -135,17 +135,18 @@
       "level": "cryptographic",
       "claim": "The compose hash the gateway verified for a tracked CVM is the hash that an accepted release of its workload renders for that CVM.",
       "evidence": [
-        "https://inference.phala.com/v1/aci/sessions (compose_hash, endpoint)",
+        "https://inference.phala.com/v1/aci/sessions: each session's `endpoint` (an https:// origin) and `claims.extra.compose_hash`",
         "https://github.com/Phala-Network/confidential-models tags and accepted-releases.json"
       ],
       "check": [
         "Verify gateway/measured-compose, so that the session list is the attested gateway's.",
-        "Find the sessions whose endpoint is one of the workload's domains.",
-        "At each accepted tag, run `python3 tools/render.py hash <workload>` and compare. tools/live.py in this repository does this for every workload."
+        "Find the sessions whose `endpoint` is https:// followed by one of the workload's domains, and read `claims.extra.compose_hash`.",
+        "At each accepted tag, run `python3 tools/render.py hash WORKLOAD` and compare. tools/live.py in this repository does this for every workload."
       ],
       "limits": [
         "The CVM's quote is verified by the gateway, not by you: a model workload does not serve its attestation without a credential.",
-        "Covers CVMs the gateway has a session with at the time you look."
+        "Covers CVMs the gateway has a session with at the time you look.",
+        "`compose_hash_verified` in a session means the hash was verified to be the one in the CVM's quote. It does not mean the hash is an accepted one."
       ]
     },
     {
@@ -153,11 +154,11 @@
       "level": "cryptographic",
       "claim": "A release's compose hashes can be recomputed from its tagged source with the Python standard library alone.",
       "evidence": [
-        "https://github.com/Phala-Network/confidential-models at the release tag: workloads/<workload>/, pre-launch/, tools/render.py"
+        "https://github.com/Phala-Network/confidential-models at the release tag: workloads/WORKLOAD/, pre-launch/, tools/render.py"
       ],
       "check": [
         "Clone at the tag.",
-        "`python3 tools/render.py render <workload> --out out` and `sha256sum out/<workload>/app-compose.*.json`.",
+        "`python3 tools/render.py render WORKLOAD --out out`, then the SHA-256 of each out/WORKLOAD/app-compose.*.json (`sha256sum`, or `shasum -a 256` on macOS).",
         "Compare with the release's measurements.json."
       ],
       "limits": []
@@ -171,7 +172,7 @@
         "https://github.com/Phala-Network/confidential-models/blob/main/.github/workflows/release-publish.yml"
       ],
       "check": [
-        "`gh attestation verify measurements.json -R Phala-Network/confidential-models --cert-identity-regex '^https://github.com/Phala-Network/confidential-models/\\.github/workflows/release-publish\\.yml@refs/tags/<workload>/' --deny-self-hosted-runners`"
+        "`gh attestation verify measurements.json -R Phala-Network/confidential-models --cert-identity https://github.com/Phala-Network/confidential-models/.github/workflows/release-publish.yml@refs/tags/TAG --deny-self-hosted-runners`, with TAG the release tag, such as all-minilm-l6-v2/2026-12-03. Exit status 0 means verified; add `--format json` to see who signed."
       ],
       "limits": [
         "Rests on GitHub Actions' identity tokens and on Sigstore.",
@@ -183,12 +184,12 @@
       "level": "cryptographic",
       "claim": "Each tracked CVM's measured settings have secure time on, logs not public, attestation data public, and no environment variable name that grants shell access; its pre-launch script is pinned by hash.",
       "evidence": [
-        "app-compose.<cvm>.json of the release",
+        "app-compose.CVM.json of the release",
         "https://github.com/Phala-Network/confidential-models/blob/main/tools/policy.json"
       ],
       "check": [
-        "Read the fields in app-compose.<cvm>.json, whose SHA-256 is the compose hash.",
-        "`python3 tools/render.py check <workload>` at the tag applies the same rules."
+        "Read the fields in app-compose.CVM.json, whose SHA-256 is the compose hash.",
+        "`python3 tools/render.py check WORKLOAD` at the tag applies the same rules."
       ],
       "limits": [
         "The values of sealed environment variables are not measured, only their names."
@@ -199,10 +200,10 @@
       "level": "cryptographic",
       "claim": "Every container image a tracked CVM runs is named by sha256 digest in its measured compose.",
       "evidence": [
-        "docker-compose.<cvm>.yaml and measurements.json of the release"
+        "docker-compose.CVM.yaml and measurements.json of the release"
       ],
       "check": [
-        "Read `images` in measurements.json, or the `image:` lines of the compose."
+        "Read `images` in measurements.json. In the compose, the digests are on the lines that define each image (the `x-...-image` anchors that the `image:` lines refer to)."
       ],
       "limits": [
         "A digest fixes which image runs. It does not say what the image was built from. See workload/image-provenance."
@@ -217,23 +218,25 @@
         "https://github.com/Phala-Network/confidential-models/blob/main/tools/policy.json"
       ],
       "check": [
-        "For an image with a recorded provenance: `gh attestation verify oci://<repository>@<digest> -R <recorded repository> --deny-self-hosted-runners`."
+        "For an image with a recorded provenance: `gh attestation verify oci://REPOSITORY@DIGEST -R RECORDED_REPOSITORY --deny-self-hosted-runners`, with the three values from that image's entry."
       ],
       "limits": [
-        "A null entry means no attestation was verified, not that the image is suspect.",
-        "Upstream images whose publishers attest in other ways (haproxy, alloy) are not checked."
+        "A null entry is a third-party image: no attestation was verified, which does not mean the image is suspect.",
+        "A release cannot be made with an image Phala or dstack builds unless its attestation verifies."
       ]
     },
     {
       "id": "workload/phala-images-from-public-source",
       "level": "declared",
-      "claim": "The images Phala builds (sglang, phala-inference-guard, cvm-log-collector) are built from the public source commits their releases name.",
+      "claim": "The images Phala builds (sglang, phala-inference-guard, pig-tail, cvm-log-collector, kev) are built from the public source commits their releases name.",
       "evidence": [
-        "Each image repository's release notes"
+        "Each image repository's release notes",
+        "Each repository's image workflow, which builds at a release tag and attests the digest"
       ],
       "check": [],
       "limits": [
-        "These images are built and pushed by hand, so there is nothing to verify beyond the release notes. Each repository has an open proposal to build in CI and attest; when one lands, that image's provenance entry stops being null and this claim narrows."
+        "The image workflows build and attest in CI from the next release of each repository on. Images published before that were built and pushed by hand and carry no attestation.",
+        "No tracked workload uses one of these images yet. When one does, its release records the verified attestation and this claim is covered by workload/image-provenance."
       ]
     },
     {
@@ -254,15 +257,16 @@
     {
       "id": "workload/gpu-evidence",
       "level": "cryptographic",
-      "claim": "The gateway accepted NVIDIA attestation evidence for the CVM's GPU, bound to the same nonce as the CPU quote.",
+      "claim": "For a CVM with GPUs, the gateway accepted NVIDIA attestation evidence for them, bound to the same nonce as the CPU quote.",
       "evidence": [
-        "`gpu_attested` and `gpu_*` fields of the session at /v1/aci/sessions"
+        "`claims.gpu_attested` and the `gpu_*` and `num_gpus` fields under `claims.extra` of the session at /v1/aci/sessions"
       ],
       "check": [
         "Read the session's claims."
       ],
       "limits": [
-        "In the gateway's words, this does not authenticate GPU identity or bind the GPU to the serving CPU TEE."
+        "In the gateway's words, this does not authenticate GPU identity or bind the GPU to the serving CPU TEE.",
+        "A workload that runs on CPU only has `num_gpus` 0 and no GPU evidence; this claim does not apply to it."
       ]
     },
     {
@@ -271,11 +275,11 @@
       "claim": "A tracked CVM boots the dstack OS image its release names, a production (non-development) image.",
       "evidence": [
         "`os` in measurements.json",
-        "`os_image_hash`, `os_image_version`, `os_known_good` of the session at /v1/aci/sessions",
+        "`claims.extra.os_image_hash`, `claims.extra.os_image_version` and `claims.os_known_good` of the session at /v1/aci/sessions",
         "https://github.com/Dstack-TEE/meta-dstack"
       ],
       "check": [
-        "Compare the session's os_image_hash with the release's."
+        "Compare the session's `claims.extra.os_image_hash` with `os.os_image_hash` in the release's measurements.json."
       ],
       "limits": [
         "Verified by the gateway from the CVM's quote, not directly."
@@ -286,7 +290,7 @@
       "level": "cryptographic",
       "claim": "The CVM's platform TCB was up to date when the gateway verified it, and the TD is not in debug mode.",
       "evidence": [
-        "`tcb_up_to_date`, `tcb_status`, `tdx_debug_mode` of the session"
+        "`claims.tcb_up_to_date`, `claims.extra.tcb_status` and `claims.extra.tdx_debug_mode` of the session"
       ],
       "check": [
         "Read the session's claims."
@@ -300,11 +304,13 @@
       "level": "declared",
       "claim": "A tracked CVM gets its keys from Phala's dstack key management service, identified by the key in the measured `key_provider_id`. The service releases a CVM's keys only to that CVM's identity.",
       "evidence": [
-        "`kms` in measurements.json"
+        "`kms` in measurements.json, when the workload's compose names a key provider",
+        "`claims.extra.kms_root_ca_public_key` of the session at /v1/aci/sessions"
       ],
       "check": [],
       "limits": [
-        "The service is operated by Phala and is not decentralised. How it is run is Phala's statement."
+        "The service is operated by Phala and is not decentralised. How it is run is Phala's statement.",
+        "A workload whose compose names no key provider has null there; the key service is then identified only by what the gateway reports."
       ]
     },
     {
@@ -337,11 +343,11 @@
       "level": "cryptographic",
       "claim": "Which releases of a workload stand is a list signed on the main branch, and its version rises by exactly one with every change.",
       "evidence": [
-        "https://github.com/Phala-Network/confidential-models: workloads/<workload>/accepted-releases.json and its attestation",
+        "https://github.com/Phala-Network/confidential-models: workloads/WORKLOAD/accepted-releases.json and its attestation",
         "https://github.com/Phala-Network/confidential-models/blob/main/tools/accepted.py"
       ],
       "check": [
-        "`gh attestation verify workloads/<workload>/accepted-releases.json -R Phala-Network/confidential-models --cert-identity https://github.com/Phala-Network/confidential-models/.github/workflows/accepted-releases.yml@refs/heads/main --deny-self-hosted-runners`",
+        "`gh attestation verify workloads/WORKLOAD/accepted-releases.json -R Phala-Network/confidential-models --cert-identity https://github.com/Phala-Network/confidential-models/.github/workflows/accepted-releases.yml@refs/heads/main --deny-self-hosted-runners`. Exit status 0 means verified.",
         "Keep the highest version you have seen and refuse a lower one."
       ],
       "limits": [
@@ -399,7 +405,7 @@
         "Sessions that tools/live.py reports as `untracked`"
       ],
       "check": [
-        "Run tools/live.py."
+        "Run tools/live.py as in gateway/upstream-in-accepted-release."
       ],
       "limits": [
         "Until a workload is tracked, its compose hash is visible but not tied to public source."
