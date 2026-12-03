@@ -1,0 +1,22 @@
+// How a running CVM is tied back to an accepted release, and where anyone can look.
+digraph check {
+  label="From an accepted release to a running CVM"; labelloc=t; rankdir=TB; fontname="Helvetica";
+  node [shape=box, style=rounded, fontname="Helvetica", fontsize=12]; edge [fontname="Helvetica", fontsize=10];
+
+  accepted [label="Accepted release\nPhala-Network/confidential-models"];
+  cvm [label="Model workload CVM\nruns one app-compose"];
+  quote [label="TDX quote\ncarries the compose hash"];
+  gateway [label="Gateway CVM\nDstack-TEE/private-ai-gateway"];
+  sessions [label="/v1/aci/sessions\nwhat the gateway verified"];
+  live [label="Live comparison\nPhala-Network/visibility"];
+  anyone [label="Anyone\n(person or agent)", style="rounded,dashed"];
+
+  accepted -> cvm [label="deployed by Phala\n(the deploy step is not trusted)"];
+  cvm -> quote [label="measured by dstack"];
+  quote -> gateway [label="verified before\nany request is forwarded"];
+  gateway -> sessions [label="publishes"];
+  sessions -> live [label="read hourly"];
+  accepted -> live [label="hashes recomputed\nfrom the tagged source"];
+  anyone -> sessions [label="can read", style=dashed];
+  anyone -> accepted [label="can verify signatures\nand recompute hashes", style=dashed];
+}

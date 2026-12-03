@@ -1,6 +1,5 @@
 # Hourly: compare what the gateway has verified with what confidential-models accepts, and keep one issue open
-# while they disagree. Needs no secret. It reads confidential-models anonymously, so it runs only once both
-# repositories are public.
+# while they disagree. Needs no secret: both repositories are public.
 name: Live comparison
 
 on:
@@ -16,7 +15,6 @@ concurrency:
 
 jobs:
   compare:
-    if: github.event.repository.visibility == 'public'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -47,7 +45,7 @@ jobs:
 
   reconcile-issue:
     needs: compare
-    if: ${{ !cancelled() && github.event.repository.visibility == 'public' }}
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
