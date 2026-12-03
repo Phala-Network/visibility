@@ -9,7 +9,7 @@ Read in this order:
 1. [concepts.md](concepts.md): the few ideas everything else builds on.
 2. [data.md](data.md): what is protected, and what the operator can still see.
 3. [contracts/](contracts/): the statements, by subject.
-4. [flowcharts/](flowcharts/): the paths through the service, as diagrams.
+4. [flows.json](flows.json): the paths through the service, step by step. The site draws them.
 5. [claims.json](claims.json): the same statements as data, with the evidence and the check for each.
 6. [repos.json](repos.json): every repository involved, and whether its code can reach protected data.
 

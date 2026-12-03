@@ -16,7 +16,7 @@ Writes
     repo-releases.json when given
 
 A revision is a commit that changed specification/; the history is read from git, so the checkout needs its
-full history. Flowcharts are drawn by Graphviz (`dot` must be on PATH). --models is a clone of
+full history. --models is a clone of
 confidential-models with its tags. The site indexes evidence and holds none: every value on it can be
 recomputed from the sources it links. Standard library only.
 """
@@ -34,6 +34,7 @@ import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import flow
 import live
 import md
 import spec
@@ -195,7 +196,7 @@ def llms_txt(claims):
 {LEAD} Do not trust a value because it appears here: recompute it from the sources named in each claim.
 
 Start with /page.md: the whole specification in one Markdown file, with the evidence and the check for every
-claim, the flowcharts as Graphviz source, the repository list and, when available, the current accepted
+claim, each flow step by step, the repository list and, when available, the current accepted
 releases and live comparison.
 
 ## Files
@@ -224,8 +225,11 @@ def working_files(root=ROOT):
     return {str(path.relative_to(base)): path.read_text() for path in sorted(base.rglob("*")) if path.is_file()}
 
 
-def history(root=ROOT):
-    """Every commit that changed specification/, newest first, each with the files as they were.
+FIRST_REVISION = "bc2c34eaae08"  # the history shown starts here; the draft before it is not republished
+
+
+def history(root=ROOT, first=FIRST_REVISION):
+    """Every commit that changed specification/, newest first and back to `first`, each with the files as they were.
 
     An `Event:` or `Decision:` trailer in the commit message says what caused the revision and who accepted it.
     """
@@ -243,6 +247,8 @@ def history(root=ROOT):
                     files[member.name.removeprefix("specification/")] = tar.extractfile(member).read().decode()
         out.append({"revision": commit[:12], "commit": commit, "at": at, "subject": subject,
                     "event": event.strip() or None, "decision": decision.strip() or None, "files": files})
+        if commit.startswith(first):
+            break
     return out
 
 
@@ -253,25 +259,22 @@ def documents(files):
     return [(name, files[name]) for name in sorted(names, key=lambda name: (first.get(name, 2), name))]
 
 
-def flowcharts(files):
-    """[(name, caption, dot source)] of a snapshot. The caption is the file's leading comment."""
-    out = []
-    for name in sorted(files):
-        if name.startswith("flowcharts/") and name.endswith(".dot"):
-            caption = re.match(r"\s*//\s*(.+)", files[name])
-            out.append((name[len("flowcharts/"):-len(".dot")], caption.group(1).strip() if caption else "", files[name]))
-    return out
+def flows(files):
+    """The flows of a snapshot, or [] for a revision from before flows.json."""
+    return json.loads(files["flows.json"])["flows"] if "flows.json" in files else []
 
 
-def render_dot(source):
-    """Graphviz source to an inline SVG that follows the page's colours."""
-    svg = subprocess.run(["dot", "-Tsvg"], input=source, check=True, capture_output=True, text=True).stdout
-    svg = svg[svg.index("<svg"):]
-    svg = re.sub(r"<!--.*?-->\s*", "", svg, flags=re.S)
-    svg = re.sub(r'<polygon fill="white" stroke="none"[^>]*/>\s*', "", svg, count=1)
-    svg = re.sub(r'<svg width="([^"]*)" height="[^"]*"', r'<svg role="img" fill="currentColor" width="100%" style="max-width:\1"', svg, count=1)
-    svg = svg.replace('stroke="black"', 'stroke="currentColor"').replace('fill="black"', 'fill="currentColor"')
-    return re.sub(r' font-family="[^"]*"', "", svg)
+def flow_repos(one):
+    """The repositories a flow's nodes name."""
+    return [node["repo"] for node in one["nodes"] if node.get("repo")]
+
+
+def flows_markdown(files):
+    parts = []
+    for one in flows(files):
+        steps = "\n".join(f"{number}. {step}" for number, step in enumerate(one["steps"], 1))
+        parts.append(f"## Flow: {one['title']}\n\n{one['summary']}\n\n{steps}")
+    return parts
 
 
 def repo_slug(repository):
@@ -327,7 +330,7 @@ def page_markdown(files, revision=None, release_document=None, live_result=None,
     head.append("*The specification begins here.*")
     body = [text.strip() for _, text in documents(files)]
     body += [files[name].strip() for name in sorted(files) if name.startswith("contracts/") and name.endswith(".md")]
-    body += [f"## `flowcharts/{name}.dot`\n\n```dot\n{source.strip()}\n```" for name, _, source in flowcharts(files)]
+    body += flows_markdown(files)
     if "repos.json" in files:
         body.append(f"## `repos.json`\n\n```json\n{files['repos.json'].strip()}\n```")
     others = listed_elsewhere(json.loads(files["repos.json"]), repo_releases) if "repos.json" in files else None
@@ -394,17 +397,18 @@ button:hover{border-color:var(--muted)}
 .blurbs{margin:0 0 14px;padding-left:22px;color:var(--muted);font-size:14px}.blurbs b{color:var(--fg)}
 .tabs{display:flex;flex-wrap:wrap;gap:0;border-bottom:1px solid var(--line)}.tabs button{border:1px solid transparent;border-bottom:0;border-radius:4px 4px 0 0;background:none;color:var(--muted)}
 .tabs button[aria-selected=true]{border-color:var(--line);background:var(--card);color:var(--fg);font-weight:600;margin-bottom:-1px}
-.flow{display:none}.flow.on{display:block}.flowwrap{display:flex;flex-wrap:wrap;gap:16px;align-items:flex-start;padding:16px 0}
-.flowwrap .svg{flex:1 1 560px;min-width:0;overflow-x:auto}.flowwrap svg{display:block;height:auto;margin:0 auto}
-.key{flex:0 0 220px;border:1px solid var(--line);border-radius:4px;padding:10px 12px;font-size:13px}.key b{display:block;margin-bottom:6px}
-.key div{display:flex;align-items:center;gap:8px;margin:4px 0}.sw{width:22px;height:14px;border:1.5px solid var(--fg);border-radius:4px;flex:none}
-.sw.repo{border-color:var(--info);background:color-mix(in srgb,var(--info) 12%,transparent)}.sw.cvm{border-color:var(--ok);border-radius:0}
-.sw.private{border-color:var(--muted);border-style:dashed}.sw.evidence{border-color:var(--warn);background:color-mix(in srgb,var(--warn) 12%,transparent)}
-.sw.input{border-color:var(--muted)}.sw.optional{border:0;border-top:1.5px dashed var(--fg);height:0}
-.svg svg text{font-family:var(--body)}
-.node.repo path{stroke:var(--info);fill:color-mix(in srgb,var(--info) 12%,transparent)}.cluster.cvm polygon{stroke:var(--ok)}
-.node.private path{stroke:var(--muted);stroke-dasharray:5 3}.node.evidence path{stroke:var(--warn);fill:color-mix(in srgb,var(--warn) 12%,transparent)}
-.node.input path{stroke:var(--muted)}.cluster.group polygon{stroke:var(--line)}
+.flow{display:none;padding:14px 0 0}.flow.on{display:block}.flow .svg{overflow-x:auto;padding:8px 0}.flow svg{display:block;height:auto;margin:0 auto}
+.flow svg text{font:12px var(--body);fill:var(--muted)}.flow svg text.title{font-weight:600;font-size:13px;fill:var(--fg)}
+.node rect{fill:var(--card);stroke:var(--fg);stroke-width:1.2}.node.repo rect{stroke:var(--info);fill:color-mix(in srgb,var(--info) 10%,var(--card))}
+.node.evidence rect{stroke:var(--warn);fill:color-mix(in srgb,var(--warn) 10%,var(--card))}.node.private rect{stroke:var(--muted);stroke-dasharray:5 4}
+.node.party rect{stroke:var(--muted)}.box rect{fill:none;stroke:var(--ok);stroke-width:1.5}.flow svg .box text{fill:var(--ok);font-size:11px;font-weight:600}
+.edge path{stroke:var(--fg);stroke-width:1.3}.edge polygon{fill:var(--fg)}.badge circle{fill:var(--fg)}.flow svg .badge text{fill:var(--bg);font-weight:700;font-size:11px}
+.steps{margin:10px auto 0;max-width:860px;padding-left:26px}.steps li{margin:5px 0}
+.key{display:flex;flex-wrap:wrap;gap:6px 20px;margin:18px 0 0;padding-top:12px;border-top:1px solid var(--line);font-size:13px;color:var(--muted)}
+.key span{display:flex;align-items:center;gap:7px}.sw{display:inline-block;width:20px;height:13px;border:1.5px solid var(--fg);border-radius:3px}
+.sw.repo{border-color:var(--info);background:color-mix(in srgb,var(--info) 10%,transparent)}.sw.box{border-color:var(--ok)}
+.sw.private{border-color:var(--muted);border-style:dashed}.sw.evidence{border-color:var(--warn);background:color-mix(in srgb,var(--warn) 10%,transparent)}
+.sw.party{border-color:var(--muted)}.bysubject{font-size:14px;color:var(--muted);margin:12px 0 0}
 .chips{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0 0}.chip{border:1px solid var(--line);border-radius:4px;padding:4px 10px;font-size:13px;text-decoration:none;color:var(--fg);background:var(--bg)}
 .chip span{color:var(--muted);margin-left:6px}.sub{font-size:13px;color:var(--muted);margin:14px 0 0}
 .groups{columns:2 420px;column-gap:16px;padding:16px}.group{break-inside:avoid;border:1px solid var(--line);margin:0 0 16px}
@@ -492,10 +496,10 @@ SCRIPT = """<script>
   show();
 })();
 </script>"""
-KEY = [("repo", "Released repository"), ("cvm", "Attested confidential VM"), ("private", "Operated by Phala, not attested"),
-       ("evidence", "Release artifact or evidence"), ("step", "Build, release or run step"), ("input", "Outside party"),
-       ("optional", "Carries no protected data, or open to anyone")]
-DOC_TITLES = {"README.md": "Overview", "concepts.md": "Concepts", "mental-model.md": "Mental model", "data.md": "Data boundaries"}
+KEY = [("repo", "A repository's code at a pinned version"), ("box", "Attested confidential VM"), ("evidence", "Artifact or evidence anyone can fetch"),
+       ("private", "Operated by Phala, not attested"), ("party", "Outside Phala")]
+DOC_TITLES = {"README.md": "Scope, levels and what is not covered yet", "concepts.md": "Concepts", "mental-model.md": "Mental model",
+              "data.md": "Data: what is protected and what Phala can see"}
 
 
 def spec_link(target):
@@ -505,7 +509,7 @@ def spec_link(target):
     if target.startswith("contracts/"):
         name = target[len("contracts/"):].removesuffix(".md")
         return f"#contract-{name}" if name else "#contracts"
-    if target.startswith("flowcharts"):
+    if target.startswith(("flowcharts", "flows.json")):
         return "#flows"
     return {"claims.json": "#contracts", "repos.json": "#repos"}.get(target, "#doc-" + target.removesuffix(".md"))
 
@@ -537,6 +541,38 @@ def release_text(release):
     return html.escape(release["tag"]) + (f' · {short_date(release["published_at"])}' if release["published_at"] else "")
 
 
+def revision_summary(files, before):
+    """What a revision changed in the specification, as short phrases. `before` is the previous revision's files."""
+    def claims(snapshot):
+        return {claim["id"]: claim for claim in json.loads(snapshot["claims.json"])["claims"]} if "claims.json" in snapshot else {}
+
+    def repositories(snapshot):
+        return {repo["repository"] for repo in json.loads(snapshot["repos.json"])["repos"]} if "repos.json" in snapshot else set()
+
+    def listed(word, names):
+        names = sorted(names)
+        return f"{word} " + ", ".join(names[:4]) + (f" and {len(names) - 4} more" if len(names) > 4 else "")
+
+    now, then = claims(files), claims(before or {})
+    if before is None:
+        return [f"First revision: {len(now)} claims, {len(repositories(files))} repositories."]
+    out = []
+    for word, names in (("Claims added:", now.keys() - then.keys()), ("Claims removed:", then.keys() - now.keys()),
+                        ("Claims reworded:", {name for name in now.keys() & then.keys() if now[name] != then[name]}),
+                        ("Repositories added:", repositories(files) - repositories(before)),
+                        ("Repositories removed:", repositories(before) - repositories(files))):
+        if names:
+            out.append(listed(word, names) + ".")
+    prose = sorted(name for name in files.keys() | before.keys()
+                   if name.endswith(".md") and "/" not in name and files.get(name) != before.get(name))
+    if prose:
+        out.append("Background text changed: " + ", ".join(name.removesuffix(".md") for name in prose) + ".")
+    drawings = {name for name in files.keys() | before.keys() if name.startswith(("flowcharts/", "flows.json")) and files.get(name) != before.get(name)}
+    if drawings:
+        out.append("Diagrams changed.")
+    return out or ["Only the layout of the data changed; no claim, repository or text did."]
+
+
 def changes_html(revisions, current, base):
     """Every revision, newest first: when, what, what caused it, and where to read it as it was."""
     if not revisions:
@@ -546,7 +582,9 @@ def changes_html(revisions, current, base):
         here = current is not None and revision["revision"] == current["revision"]
         href = base if index == 0 else f'{base}r/{revision["revision"]}/'
         cause = "".join(f"{html.escape(revision[key])} · " for key in ("event", "decision") if revision[key])
-        items.append(f'<li><span class="when">{date(revision["at"])}</span><div>{html.escape(revision["subject"])}'
+        before = revisions[index + 1]["files"] if index + 1 < len(revisions) else None
+        summary = " ".join(html.escape(phrase) for phrase in revision_summary(revision["files"], before))
+        items.append(f'<li><span class="when">{date(revision["at"])}</span><div>{summary}'
                      f'<br><span class="meta">{cause}<a href="{href}">read revision <code>{revision["revision"]}</code></a>'
                      f'{" (latest)" if index == 0 else ""}{" (shown)" if here and index else ""} · '
                      f'<a href="{SELF_URL}/commit/{revision["commit"]}">what changed</a></span></div></li>')
@@ -584,7 +622,7 @@ def chain_html(chain, gateway, base):
         steps.append(("part", "Whether it runs an accepted release is not known", "There is no reported hash to compare.", ""))
 
     if release:
-        steps.append(("ok", "The release is signed, and on the signed accepted list",
+        steps.append(("ok", "The release is signed and on the accepted list",
                       f'<a href="{html.escape(release["url"])}">{code(release["release"])}</a>, built from commit '
                       f'{code(release["source_commit"][:12])}. Accepted list version {chain["accepted_version"]}. '
                       "Both signatures were verified when this page was built.",
@@ -597,8 +635,8 @@ def chain_html(chain, gateway, base):
                       else "third party: pinned by digest only")
             rows.append(f"<tr><td>{code(image['repository'] + ':' + image['tag'])}</td><td>{code(image['digest'][7:19])}</td><td>{source}</td></tr>")
         total = len(release["images"])
-        steps.append(("ok" if attested == total else "part", "Every image in it is pinned, and built in the open where we build it",
-                      f"{attested} of {total} images carry a verified build attestation; the rest are third-party images pinned by digest."
+        steps.append(("ok" if attested == total else "part", "Its images are pinned by digest",
+                      f"{attested} of {total} also carry a verified build attestation, which names the source they were built from. The rest are third-party images."
                       f'<div class="scroll"><table><tbody>{"".join(rows)}</tbody></table></div>',
                       "<code>gh attestation verify oci://&lt;image&gt;@&lt;digest&gt; -R &lt;source repository&gt;</code>"))
         steps.append(("ok", "Model weights and OS image are pinned",
@@ -639,8 +677,7 @@ def running_html(release_document, live_result, base):
     return "".join(parts), found
 
 
-def page(files, revision, revisions, base="", release_document=None, live_result=None, dot=render_dot, repo_pages=False,
-         repo_releases=None):
+def page(files, revision, revisions, base="", release_document=None, live_result=None, repo_pages=False, repo_releases=None):
     """One revision of the specification as a page. `base` is the path back to the site root."""
     claims = json.loads(files["claims.json"])
     repos = json.loads(files["repos.json"])
@@ -663,6 +700,7 @@ def page(files, revision, revisions, base="", release_document=None, live_result
         mine = [c for c in claims["claims"] if c["id"].split("/")[0] == subject]
         sheets.append(sheet(f"contract-{subject}", info["title"],
                             f'<h2>{html.escape(info["title"])}</h2><p>{rich(info["intro"])}</p>' + "".join(claim_html(c) for c in mine)))
+    subject_links = " · ".join(f'<a href="#contract-{subject}">{html.escape(info["title"])}</a>' for subject, info in claims["subjects"].items())
     columns = []
     for level in spec.LEVELS:
         mine = [c for c in claims["claims"] if c["level"] == level]
@@ -670,32 +708,21 @@ def page(files, revision, revisions, base="", release_document=None, live_result
         columns.append(f'<div class="col {level}"><div class="n">{len(mine)}</div><h3>{html.escape(LEVEL_HEADING[level])}</h3>'
                        f'<p>{html.escape(spec.LEVEL_TEXT[level])}</p>{links}</div>')
 
-    # reference: how the pieces fit
-    charts = flowcharts(files)
-    flows = ""
-    if charts:
-        blurbs, tabs, panels = [], [], []
-        for index, (name, caption, source) in enumerate(charts):
-            title, _, text = caption.partition(": ")
-            title, text = (title, text) if text else (name.capitalize(), caption)
-            blurbs.append(f"<li><b>{html.escape(title)}</b>: {html.escape(text)}</li>")
-            tabs.append(f'<button type="button" role="tab" data-flow="flow-{name}" aria-selected="{str(index == 0).lower()}">{html.escape(title)}</button>')
-            used = [kind for kind, _ in KEY if f'class="{kind}"' in source]
-            key = "".join(f'<div><span class="sw {kind}"></span>{html.escape(text)}</div>' for kind, text in KEY if kind in used)
-            chips = []
-            for repo in repos["repos"]:
-                if mentions(repo["repository"], source):
-                    release = latest_release(repo["repository"], repo_releases)
-                    inner = html.escape(repo["repository"]) + (f"<span>{html.escape(release['tag'])}</span>" if release else "")
-                    chips.append(f'<a class="chip" href="{repo_href(repo["repository"])}">{inner}</a>' if repo_pages
-                                 else f'<span class="chip">{inner}</span>')
-            panels.append(f'<div class="flow{" on" if index == 0 else ""}" id="flow-{name}" role="tabpanel">'
-                          f'<div class="flowwrap"><div class="svg">{dot(source)}</div><div class="key"><b>Key</b>{key}</div></div>'
-                          + (f'<p class="sub">Repositories in this diagram</p><div class="chips">{"".join(chips)}</div>' if chips else "")
-                          + f'<details class="sub"><summary>Graphviz source (<code>flowcharts/{name}.dot</code>)</summary>'
-                          f"<pre><code>{html.escape(source, quote=False)}</code></pre></details></div>")
-        flows = (f'<section class="sec" id="flows"><header><h2>How the pieces fit</h2></header><div class="body pad">'
-                 f'<ol class="blurbs">{"".join(blurbs)}</ol><div class="tabs" role="tablist">{"".join(tabs)}</div>{"".join(panels)}</div></section>')
+    # reference: how it works
+    found_flows = flows(files)
+    flows_html = ""
+    if found_flows:
+        tabs, panels = [], []
+        for index, one in enumerate(found_flows):
+            tabs.append(f'<button type="button" role="tab" data-flow="flow-{one["id"]}" aria-selected="{str(index == 0).lower()}">'
+                        f'{html.escape(one["title"])}</button>')
+            steps = "".join(f"<li>{md.inline(step)}</li>" for step in one["steps"])
+            panels.append(f'<div class="flow{" on" if index == 0 else ""}" id="flow-{one["id"]}" role="tabpanel">'
+                          f'<p class="note">{html.escape(one["summary"])}</p><div class="svg">{flow.svg(one)}</div>'
+                          f'<ol class="steps">{steps}</ol></div>')
+        key = "".join(f'<span><i class="sw {kind}"></i>{html.escape(text)}</span>' for kind, text in KEY)
+        flows_html = (f'<section class="sec" id="flows"><header><h2>How it works</h2></header><div class="body pad">'
+                      f'<div class="tabs" role="tablist">{"".join(tabs)}</div>{"".join(panels)}<div class="key">{key}</div></div></section>')
 
     # reference: background documents
     background = []
@@ -705,10 +732,6 @@ def page(files, revision, revisions, base="", release_document=None, live_result
         body = md.to_html(re.sub(r"\A\s*#\s+.*\n", f"# {title}\n", text, count=1), spec_link, shift=1)
         sheets.append(sheet(f"doc-{stem}", title, f'<div class="doc">{body}</div>'))
         background.append(f'<a class="row" href="#doc-{stem}"><h3>{html.escape(title)}</h3><p>{unlinked(summary(text))}</p></a>')
-    for subject, info in claims["subjects"].items():
-        count = sum(c["id"].split("/")[0] == subject for c in claims["claims"])
-        background.append(f'<a class="row" href="#contract-{subject}"><h3>{html.escape(info["title"])}: {count} claims</h3>'
-                          f'<p>{rich_plain(info["intro"])}</p></a>')
 
     # reference: repositories
     groups = {}
@@ -772,22 +795,21 @@ has accepted, and what the gateway reports right now. Ask it to run the checks a
 <div class="step" id="claims"><span class="n">{2 if latest else 1}</span><div><h2>What you can check, and what you must take on trust</h2>
 <p>Every claim, sorted by how far it can be checked. The last column is what still rests on Phala's word.</p></div></div>
 <div class="cols">{"".join(columns)}</div>
+<p class="bysubject">The same claims by subject: {subject_links}</p>
 
 <div class="step" id="changes"><span class="n">{3 if latest else 2}</span><div><h2>What changed, and when</h2>
-<p>Every change to the claims is a revision. Each can be read as it was, and compared with the one before.</p></div></div>
+<p>Every change to the claims, repositories or text is a revision. Each can be read as it was.</p></div></div>
 <div class="card">{changes_html(revisions, revision, base)}</div>
 
 <div class="ref" id="reference"><h2>Reference</h2><p>Background for the three steps above.</p></div>
 
-{flows}
+{flows_html}
 
-<section class="sec" id="background"><header><h2>Background and the claims by subject</h2></header><div class="body">{"".join(background)}</div></section>
+<section class="sec" id="background"><header><h2>Background reading</h2></header><div class="body">{"".join(background)}</div></section>
 
 <section class="sec" id="repos"><header><h2>Repositories</h2><p>{in_tcb} public repositories are in the trusted base:
 their code runs where it can reach protected data, so a release of one can change what is true of the service.</p></header>
-<div class="groups">{"".join(group_cards)}</div></section>
-
-{everything}
+<div class="groups">{"".join(group_cards)}</div>{everything}</section>
 
 <section class="sec" id="programs"><header><h2>Files for programs</h2></header><div class="body pad"><ul>{file_list}</ul></div></section>
 
@@ -826,11 +848,11 @@ def inventory_html(repos, repo_releases, href=None):
                       f'({archived} archived)</summary><div class="scroll"><table><thead><tr><th>Repository</th><th>State</th>'
                       f'<th>Description</th></tr></thead><tbody>{rows}</tbody></table></div></details>')
     part = sum(repo["source"] == "public" for repo in repos["repos"])
-    return (f'<section class="sec" id="inventory"><header><h2>Every public repository</h2><p>The organisations '
+    return (f'<div class="body pad" id="inventory"><p>The organisations '
             + ", ".join(f"<code>{html.escape(name)}</code>" for name in others)
             + f' have {total} public repositories. {part} are part of the service and are listed above. The other '
             f'{sum(len(found) for found in others.values())} are outside the trusted base: no gateway or workload release pins them. '
-            f'They are listed here so that none is left unclassified.</p></header><div class="body pad">{"".join(blocks)}</div></section>')
+            f'They are listed here so that none is left unclassified.</p>{"".join(blocks)}</div>')
 
 
 def unlinked(text):
@@ -847,7 +869,7 @@ def repo_page(repo, files, release_document, repo_releases=None):
     """One repository: its releases, where it appears, and which contracts name it."""
     name = repo["repository"]
     claims = json.loads(files["claims.json"])
-    flows = [(chart, caption) for chart, caption, source in flowcharts(files) if mentions(name, source)]
+    appears = [one for one in flows(files) if name in flow_repos(one)]
     named = [c for c in claims["claims"] if mentions(name, json.dumps(c))]
     named += [c for c in claims["claims"] if c not in named and mentions(name, claims["subjects"][c["id"].split("/")[0]]["intro"])]
     found = (repo_releases or {}).get("repos", {}).get(name) or []
@@ -866,8 +888,8 @@ def repo_page(repo, files, release_document, repo_releases=None):
     else:
         releases_block = ('<div class="pad" style="padding:16px 20px"><p class="note">'
                           + ("This repository publishes no release." if repo["source"] == "public" else "Not public.") + "</p></div>")
-    flow_list = "".join(f'<li><a href="../#flow-{chart}">{html.escape(caption.partition(": ")[0])}</a>: '
-                        f'{html.escape(caption.partition(": ")[2])}</li>' for chart, caption in flows)
+    flow_list = "".join(f'<li><a href="../#flow-{one["id"]}">{html.escape(one["title"])}</a>: {html.escape(one["summary"])}</li>'
+                        for one in appears)
     claim_list = "".join(f'<li><a href="../#{html.escape(c["id"])}"><code>{html.escape(c["id"])}</code></a> '
                          f'<span class="level {c["level"]}">{c["level"]}</span> {rich(c["claim"])}</li>' for c in named)
     accepted = ""
@@ -887,16 +909,16 @@ def repo_page(repo, files, release_document, repo_releases=None):
 <p class="note">{reach}</p>
 {accepted}
 <section class="sec"><header><h2>Releases</h2></header><div class="body">{releases_block}</div></section>
-<section class="sec"><header><h2>Flows it appears in</h2></header><div class="body pad">{f"<ul>{flow_list}</ul>" if flow_list else '<p class="note">None.</p>'}</div></section>
+<section class="sec"><header><h2>Where it appears in "How it works"</h2></header><div class="body pad">{f"<ul>{flow_list}</ul>" if flow_list else '<p class="note">None.</p>'}</div></section>
 <section class="sec"><header><h2>Contracts that name it</h2></header><div class="body pad">{f"<ul>{claim_list}</ul>" if claim_list else '<p class="note">None.</p>'}</div></section>
 </main></body></html>
 """
 
 
-def build(out, models=None, live_path=None, revisions=None, dot=render_dot, root=ROOT, repo_releases_path=None):
+def build(out, models=None, live_path=None, revisions=None, root=ROOT, repo_releases_path=None):
     """Write the site. `revisions` defaults to the git history of specification/."""
     claims, repos = spec.load()
-    found = spec.problems(claims, repos)
+    found = spec.problems(claims, repos) + flow.problems(json.loads((spec.SPEC / "flows.json").read_text()))
     if found:
         raise SystemExit("\n".join(found))
     out = Path(out)
@@ -914,13 +936,13 @@ def build(out, models=None, live_path=None, revisions=None, dot=render_dot, root
             raise SystemExit("repos.json names repositories that are not public in its organisations: " + ", ".join(missing))
 
     shown = revisions if current else [None] + revisions  # an uncommitted tree is listed before the history
-    (out / "index.html").write_text(page(files, current, revisions, "", release_document, live_result, dot, repo_pages=True,
+    (out / "index.html").write_text(page(files, current, revisions, "", release_document, live_result, repo_pages=True,
                                          repo_releases=repo_releases))
     (out / "page.md").write_text(page_markdown(files, current, release_document, live_result, repo_releases))
     for revision in shown[1:]:
         directory = out / "r" / revision["revision"]
         directory.mkdir(parents=True, exist_ok=True)
-        (directory / "index.html").write_text(page(revision["files"], revision, revisions, "../../", dot=dot))
+        (directory / "index.html").write_text(page(revision["files"], revision, revisions, "../../"))
         (directory / "page.md").write_text(page_markdown(revision["files"], revision))
     (out / "tasks").mkdir(exist_ok=True)
     for chain in chains(release_document, live_result):
@@ -933,7 +955,8 @@ def build(out, models=None, live_path=None, revisions=None, dot=render_dot, root
     (out / "llms.txt").write_text(llms_txt(claims))
     (out / "revisions.json").write_text(json.dumps({"schema": "revisions/v1", "source": SELF_URL, "revisions": [
         {key: revision[key] for key in ("revision", "commit", "at", "subject", "event", "decision")}
-        | {"page": "page.md" if index == 0 and current else f"r/{revision['revision']}/page.md"}
+        | {"changes": revision_summary(revision["files"], revisions[index + 1]["files"] if index + 1 < len(revisions) else None),
+           "page": "page.md" if index == 0 and current else f"r/{revision['revision']}/page.md"}
         for index, revision in enumerate(revisions)]}, indent=2) + "\n")
     for name in ("claims.json", "repos.json"):
         shutil.copyfile(spec.SPEC / name, out / name)
