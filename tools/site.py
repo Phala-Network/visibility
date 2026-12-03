@@ -689,9 +689,9 @@ def page(files, revision, revisions, base="", release_document=None, live_result
 
     # 1. what is running now
     running, found = running_html(release_document, live_result, base) if latest else ("", [])
-    one = ""
+    single_checks = ""
     if found:
-        one = ('<div class="one">Or check one model: '
+        single_checks = ('<div class="one">Or check one model: '
                + "".join(f'<button type="button" data-copy="task-{html.escape(c["workload"])}-{html.escape(c["cvm"])}">'
                          f'Copy the check for {html.escape(", ".join(c["models"]))}</button>' for c in found) + "</div>")
 
@@ -787,7 +787,7 @@ paste it into your own AI agent. It gets every claim with its evidence and the s
 has accepted, and what the gateway reports right now. Ask it to run the checks and tell you what passed.</p>
 <div class="acts"><button class="primary" type="button" data-copy="page-md">Copy page as Markdown</button>
 <a href="page.md">or fetch <code>page.md</code></a></div>
-<p class="note">What it will do:</p><ol>{steps}</ol>{one}
+<p class="note">What it will do:</p><ol>{steps}</ol>{single_checks}
 <noscript><p>The copy buttons need a script. Without it, use <a href="page.md">page.md</a>.</p></noscript></section>
 
 {step_running}
