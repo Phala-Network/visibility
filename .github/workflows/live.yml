@@ -21,6 +21,7 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: read
+      attestations: read
     outputs:
       result: ${{ steps.compare.outcome }}
     steps:
@@ -34,7 +35,9 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - id: compare
-        run: python3 tools/live.py --models confidential-models --out live.json
+        env:
+          GH_TOKEN: ${{ github.token }}  # only to read confidential-models' public attestations
+        run: python3 tools/live.py --models confidential-models --verify-accepted --out live.json
       - if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
