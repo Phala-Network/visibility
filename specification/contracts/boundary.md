@@ -6,13 +6,13 @@ What this model does not cover. Each item is here so that its absence elsewhere 
 
 ## `boundary/hostnames`
 
-This model covers requests that enter on a TEE-only hostname. The gateway CVM also answers on hostnames that are not TEE-only, which are dedicated entrances for specific customers and can route to deployments that are not attested.
+This model covers requests that enter on a TEE-only hostname. A hostname is TEE-only unless the gateway configuration lists it in `allow_non_tee_domains`. Requests on a listed hostname can route to deployments that are not attested and are outside this model.
 
 **Level:** `declared`. Not checkable from outside today. Phala's statement.
 
 **Evidence**
 
-- The hostname list and `middleware.tee_only_domains` in the gateway's measured compose
+- `allow_non_tee_domains` in the gateway's measured compose
 
 **Check**
 
@@ -61,7 +61,7 @@ Phala-operated workloads that are served but not yet in confidential-models are 
 
 ## `boundary/other-components`
 
-The control plane, the account and billing backend, and separate products for individual customers are not confidential and are not part of this model.
+The control plane and the account backend are not confidential and are not part of this model.
 
 **Level:** `declared`. Not checkable from outside today. Phala's statement.
 

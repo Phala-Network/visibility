@@ -23,7 +23,7 @@ Confidential computing protects memory, not metadata. Phala, as operator of the 
   model, the endpoint, the caller's routing options, token counts and other usage figures, status and timings,
   and a keyed hash used to route repeated conversations to the same cache. The key of that hash stays inside
   the gateway CVM;
-- account and billing records.
+- account records.
 
 ## Not protected by this model
 

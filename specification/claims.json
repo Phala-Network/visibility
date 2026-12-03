@@ -48,15 +48,17 @@
       "level": "cryptographic",
       "claim": "On inference.phala.com the gateway serves only models with an attested deployment, and requires upstream verification for every inference request whatever the client asks.",
       "evidence": [
-        "`middleware.tee_only_domains` in the gateway configuration inside the measured app_compose"
+        "`allow_non_tee_domains` in the gateway configuration inside the measured app_compose: every hostname it does not list is TEE-only",
+        "`service_capabilities.tee_only` in the attestation report requested through that hostname"
       ],
       "check": [
         "Verify gateway/measured-compose.",
-        "Read the gateway configuration in the reported app_compose and confirm the hostname you connect to is listed in `middleware.tee_only_domains`.",
+        "Request the attestation report through the hostname you connect to and confirm `service_capabilities.tee_only` is true.",
+        "Read the gateway configuration in the reported app_compose and confirm `allow_non_tee_domains` does not list that hostname.",
         "What the setting enforces: https://github.com/Dstack-TEE/private-ai-gateway/blob/main/docs/configuration-reference.md#tee-only-hostnames"
       ],
       "limits": [
-        "The same CVM answers on other hostnames that are not TEE-only. See boundary/hostnames.",
+        "The same CVM can answer on hostnames that `allow_non_tee_domains` lists. See boundary/hostnames.",
         "It says an upstream is an attested TEE, not which code that TEE runs. See workload/compose-in-accepted-release."
       ]
     },
@@ -363,9 +365,9 @@
     {
       "id": "boundary/hostnames",
       "level": "declared",
-      "claim": "This model covers requests that enter on a TEE-only hostname. The gateway CVM also answers on hostnames that are not TEE-only, which are dedicated entrances for specific customers and can route to deployments that are not attested.",
+      "claim": "This model covers requests that enter on a TEE-only hostname. A hostname is TEE-only unless the gateway configuration lists it in `allow_non_tee_domains`. Requests on a listed hostname can route to deployments that are not attested and are outside this model.",
       "evidence": [
-        "The hostname list and `middleware.tee_only_domains` in the gateway's measured compose"
+        "`allow_non_tee_domains` in the gateway's measured compose"
       ],
       "check": [
         "Verify gateway/tee-only-hostname for the hostname you use."
@@ -406,7 +408,7 @@
     {
       "id": "boundary/other-components",
       "level": "declared",
-      "claim": "The control plane, the account and billing backend, and separate products for individual customers are not confidential and are not part of this model.",
+      "claim": "The control plane and the account backend are not confidential and are not part of this model.",
       "evidence": [
         "gateway/control-plane-receives-no-content for what reaches the control plane"
       ],

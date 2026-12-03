@@ -36,17 +36,19 @@ On inference.phala.com the gateway serves only models with an attested deploymen
 
 **Evidence**
 
-- `middleware.tee_only_domains` in the gateway configuration inside the measured app_compose
+- `allow_non_tee_domains` in the gateway configuration inside the measured app_compose: every hostname it does not list is TEE-only
+- `service_capabilities.tee_only` in the attestation report requested through that hostname
 
 **Check**
 
 1. Verify gateway/measured-compose.
-2. Read the gateway configuration in the reported app_compose and confirm the hostname you connect to is listed in `middleware.tee_only_domains`.
-3. What the setting enforces: <https://github.com/Dstack-TEE/private-ai-gateway/blob/main/docs/configuration-reference.md#tee-only-hostnames>
+2. Request the attestation report through the hostname you connect to and confirm `service_capabilities.tee_only` is true.
+3. Read the gateway configuration in the reported app_compose and confirm `allow_non_tee_domains` does not list that hostname.
+4. What the setting enforces: <https://github.com/Dstack-TEE/private-ai-gateway/blob/main/docs/configuration-reference.md#tee-only-hostnames>
 
 **Limits**
 
-- The same CVM answers on other hostnames that are not TEE-only. See boundary/hostnames.
+- The same CVM can answer on hostnames that `allow_non_tee_domains` lists. See boundary/hostnames.
 - It says an upstream is an attested TEE, not which code that TEE runs. See workload/compose-in-accepted-release.
 
 ## `gateway/verify-before-forward`
