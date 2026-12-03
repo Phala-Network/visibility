@@ -88,7 +88,7 @@ class Build(unittest.TestCase):
             self.assertIn("gateway/measured-compose", (out / "repo" / "Dstack-TEE--private-ai-gateway.html").read_text())
 
     def test_repository_releases_show_on_the_index_and_the_repository_page(self):
-        found = {"schema": "repo-releases/v1", "fetched_at": "2026-12-03T00:00:00Z", "repos": {"Phala-Network/sglang": [
+        found = {"schema": "repo-releases/v1", "fetched_at": "2026-12-03T00:00:00Z", "inventory": self.inventory(), "repos": {"Phala-Network/sglang": [
             {"tag": "phala-v9", "commit": "c" * 40, "published_at": "2026-12-01T00:00:00Z", "url": "https://example.com/r"},
             {"tag": "phala-v8", "commit": None, "published_at": None, "url": "https://example.com/q"}]}}
         with tempfile.TemporaryDirectory() as tmp:
@@ -100,6 +100,40 @@ class Build(unittest.TestCase):
             page = (out / "repo" / "Phala-Network--sglang.html").read_text()
             self.assertIn("phala-v8", page)
             self.assertIn("cccccccc", page)
+
+    def inventory(self, extra=()):
+        repos = json.loads((site.spec.SPEC / "repos.json").read_text())
+        found = {name: [] for name in repos["organisations"]}
+        for repo in repos["repos"]:
+            if repo["source"] == "public":
+                found[repo["repository"].split("/")[0]].append({"repository": repo["repository"], "description": "", "archived": False})
+        for name, archived in extra:
+            found[name.split("/")[0]].append({"repository": name, "description": "An <old> thing", "archived": archived})
+        return found
+
+    def test_every_other_public_repository_is_listed_as_outside_the_trusted_base(self):
+        document = {"schema": "repo-releases/v1", "fetched_at": "2026-12-03T00:00:00Z", "repos": {},
+                    "inventory": self.inventory([("Phala-Network/old-thing", True)])}
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "repo-releases.json"
+            path.write_text(json.dumps(document))
+            _, out = self.build(tmp, repo_releases_path=path)
+            page = (out / "index.html").read_text()
+            self.assertIn("Every public repository", page)
+            self.assertIn("Phala-Network/old-thing", page)
+            self.assertIn("An &lt;old&gt; thing", page)
+            self.assertIn("1 other public repositories (1 archived)", page)
+            self.assertIn("`old-thing` (archived)", (out / "page.md").read_text())
+
+    def test_a_repository_of_the_service_must_be_public_in_its_organisation(self):
+        document = {"schema": "repo-releases/v1", "fetched_at": "2026-12-03T00:00:00Z", "repos": {}, "inventory": self.inventory()}
+        document["inventory"]["Phala-Network"] = [r for r in document["inventory"]["Phala-Network"] if r["repository"] != "Phala-Network/sglang"]
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "repo-releases.json"
+            path.write_text(json.dumps(document))
+            with self.assertRaises(SystemExit) as raised:
+                self.build(tmp, repo_releases_path=path)
+            self.assertIn("Phala-Network/sglang", str(raised.exception))
 
     def test_nothing_that_is_a_link_holds_another_link(self):
         with tempfile.TemporaryDirectory() as tmp:

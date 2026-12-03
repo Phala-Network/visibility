@@ -211,7 +211,7 @@ def state_markdown(release_document, live_result):
     return parts
 
 
-def page_markdown(files, revision=None, release_document=None, live_result=None):
+def page_markdown(files, revision=None, release_document=None, live_result=None, repo_releases=None):
     """The whole page as one Markdown document."""
     head = [f"# {TITLE}"]
     if revision:
@@ -222,6 +222,13 @@ def page_markdown(files, revision=None, release_document=None, live_result=None)
     body += [f"## `flowcharts/{name}.dot`\n\n```dot\n{source.strip()}\n```" for name, _, source in flowcharts(files)]
     if "repos.json" in files:
         body.append(f"## `repos.json`\n\n```json\n{files['repos.json'].strip()}\n```")
+    others = listed_elsewhere(json.loads(files["repos.json"]), repo_releases) if "repos.json" in files else None
+    if others is not None:
+        lines = ["## Every other public repository", "", "Outside the trusted base: no gateway or workload release pins them.", ""]
+        for organisation, found in others.items():
+            lines += [f"### {organisation} ({len(found)})", "",
+                      ", ".join(f"`{repo['repository'].split('/')[1]}`" + (" (archived)" if repo["archived"] else "") for repo in found), ""]
+        body.append("\n".join(lines).strip())
     state = state_markdown(release_document, live_result)
     if state:
         body += ["*The specification ends here. What follows is the state when this page was built.*"] + state
@@ -515,6 +522,7 @@ def page(files, revision, revisions, base="", release_document=None, live_result
         group_cards.append(f'<div class="group"><header><h3>{html.escape(title)}</h3><span>{len(members)} '
                            f'{"repository" if len(members) == 1 else "repositories"}</span></header>{"".join(rows)}</div>')
     in_tcb = sum(repo["tcb"] for repo in repos["repos"])
+    everything = inventory_html(repos, repo_releases, repo_href if repo_pages else None)
 
     files_for_programs = [("page.md", "this page as one Markdown file"), (f"{base}llms.txt", "where a program should start"),
                           (f"{base}claims.json", "every claim with its evidence and check"),
@@ -533,7 +541,8 @@ def page(files, revision, revisions, base="", release_document=None, live_result
     sheets.append(sheet("timeline", "Revision timeline",
                         "<p class=\"note\">Every commit that changed the specification is a revision. Each can be read as it was.</p>"
                         + timeline_html(revisions, revision, base)))
-    markdown = page_markdown(files, revision, release_document if latest else None, live_result if latest else None)
+    markdown = page_markdown(files, revision, release_document if latest else None, live_result if latest else None,
+                             repo_releases if latest else None)
     return f"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>{TITLE}</title><style>{CSS}</style></head>
@@ -559,6 +568,8 @@ evidence, the steps to check it, and what it does not cover.</p></header><div cl
 their code runs where it can reach protected data, so a release of one can change what is true of the service.</p></header>
 <div class="groups">{"".join(group_cards)}</div></section>
 
+{everything}
+
 <section class="sec" id="programs"><header><h2>For programs</h2></header><div class="body pad"><ul>{file_list}</ul></div></section>
 
 <footer>Built from <a href="{SELF_URL}">{SELF_URL.removeprefix('https://')}</a>. Workload sources and releases:
@@ -569,6 +580,38 @@ their code runs where it can reach protected data, so a release of one can chang
 {SCRIPT}
 </body></html>
 """
+
+
+def listed_elsewhere(repos, repo_releases):
+    """{organisation: [inventory entries not in repos.json]}, or None when no inventory was given."""
+    inventory = (repo_releases or {}).get("inventory")
+    if not inventory:
+        return None
+    known = {repo["repository"].lower() for repo in repos["repos"]}
+    return {organisation: [repo for repo in found if repo["repository"].lower() not in known] for organisation, found in inventory.items()}
+
+
+def inventory_html(repos, repo_releases, href=None):
+    """Every public repository of the organisations, so that none is left unclassified."""
+    others = listed_elsewhere(repos, repo_releases)
+    if others is None:
+        return ""
+    total = sum(len(found) for found in repo_releases["inventory"].values())
+    blocks = []
+    for organisation, found in others.items():
+        rows = "".join(
+            f'<tr><td><a href="https://github.com/{html.escape(repo["repository"])}"><code>{html.escape(repo["repository"])}</code></a></td>'
+            f'<td>{"archived" if repo["archived"] else "active"}</td><td>{html.escape(repo["description"])}</td></tr>' for repo in found)
+        archived = sum(repo["archived"] for repo in found)
+        blocks.append(f'<details><summary><code>{html.escape(organisation)}</code>: {len(found)} other public repositories '
+                      f'({archived} archived)</summary><div class="scroll"><table><thead><tr><th>Repository</th><th>State</th>'
+                      f'<th>Description</th></tr></thead><tbody>{rows}</tbody></table></div></details>')
+    part = sum(repo["source"] == "public" for repo in repos["repos"])
+    return (f'<section class="sec" id="inventory"><header><h2>Every public repository</h2><p>The organisations '
+            + ", ".join(f"<code>{html.escape(name)}</code>" for name in others)
+            + f' have {total} public repositories. {part} are part of the service and are listed above. The other '
+            f'{sum(len(found) for found in others.values())} are outside the trusted base: no gateway or workload release pins them. '
+            f'They are listed here so that none is left unclassified.</p></header><div class="body pad">{"".join(blocks)}</div></section>')
 
 
 def unlinked(text):
@@ -645,11 +688,16 @@ def build(out, models=None, live_path=None, revisions=None, dot=render_dot, root
     release_document = releases(models) if models else None
     live_result = json.loads(Path(live_path).read_text()) if live_path else None
     repo_releases = json.loads(Path(repo_releases_path).read_text()) if repo_releases_path else None
+    if repo_releases:
+        public = {repo["repository"].lower() for found in repo_releases["inventory"].values() for repo in found}
+        missing = [repo["repository"] for repo in repos["repos"] if repo["source"] == "public" and repo["repository"].lower() not in public]
+        if missing:
+            raise SystemExit("repos.json names repositories that are not public in its organisations: " + ", ".join(missing))
 
     shown = revisions if current else [None] + revisions  # an uncommitted tree is listed before the history
     (out / "index.html").write_text(page(files, current, revisions, "", release_document, live_result, dot, repo_pages=True,
                                          repo_releases=repo_releases))
-    (out / "page.md").write_text(page_markdown(files, current, release_document, live_result))
+    (out / "page.md").write_text(page_markdown(files, current, release_document, live_result, repo_releases))
     for revision in shown[1:]:
         directory = out / "r" / revision["revision"]
         directory.mkdir(parents=True, exist_ok=True)

@@ -26,11 +26,15 @@ class Releases(unittest.TestCase):
             "repos/o/r/tags": [{"name": "0.3.0", "commit": {"sha": "a" * 40}}], "repos/o/r/releases": []}))
         self.assertEqual(got, [{"tag": "0.3.0", "commit": "a" * 40, "published_at": None, "url": "https://github.com/o/r/tree/0.3.0"}])
 
-    def test_only_public_repositories_are_read(self):
-        repos = {"repos": [{"repository": "o/r", "source": "public"}, {"repository": "control plane", "source": "closed"}]}
-        got = repo_releases.collect(repos, api({"repos/o/r/tags": [], "repos/o/r/releases": []}),
-                                    datetime.datetime(2026, 12, 3, tzinfo=datetime.timezone.utc))
-        self.assertEqual(got, {"schema": "repo-releases/v1", "fetched_at": "2026-12-03T00:00:00Z", "repos": {"o/r": []}})
+    def test_only_public_repositories_are_read_and_the_organisations_are_listed_in_full(self):
+        repos = {"organisations": ["o"],
+                 "repos": [{"repository": "o/r", "source": "public"}, {"repository": "control plane", "source": "closed"}]}
+        got = repo_releases.collect(repos, api({"repos/o/r/tags": [], "repos/o/r/releases": [], "orgs/o/repos": [
+            {"full_name": "o/z", "description": None, "archived": True}, {"full_name": "o/r", "description": "d", "archived": False}]}),
+            datetime.datetime(2026, 12, 3, tzinfo=datetime.timezone.utc))
+        self.assertEqual(got, {"schema": "repo-releases/v1", "fetched_at": "2026-12-03T00:00:00Z", "repos": {"o/r": []},
+                               "inventory": {"o": [{"repository": "o/r", "description": "d", "archived": False},
+                                                   {"repository": "o/z", "description": "", "archived": True}]}})
 
 
 if __name__ == "__main__":
