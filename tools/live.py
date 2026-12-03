@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Compare what the gateway says it verified with what confidential-models accepts.
 
-    live.py --models PATH [--gateway URL] [--sessions FILE] [--out live.json] [--strict]
+    live.py --models PATH [--gateway URL] [--sessions FILE] [--out live.json] [--strict] [--verify-accepted]
 
 The gateway verifies each upstream CVM's TDX quote before forwarding and lists the results at /v1/aci/sessions,
 without authentication. For every session of the `phala-direct` verifier this reads the attested compose hash and
@@ -13,9 +13,13 @@ looks it up in PATH, a clone of confidential-models with its tags:
     untracked      the endpoint belongs to no workload in confidential-models
 
 Hashes are recomputed from the tagged source with that tag's own renderer, so this does not depend on release
-assets or signatures. It trusts the session list as served: check the gateway's own attestation first.
+assets. With --verify-accepted each accepted-releases.json must also carry the signature that confidential-models'
+accepted-releases workflow makes on its default branch (checked with `gh attestation verify`, which needs a
+token); without it the list is read as the clone has it. The session list is trusted as served: check the
+gateway's own attestation first.
 
-Exits 1 on any not-accepted or unknown session, and with --strict on any untracked one. Standard library only.
+Exits 1 on any not-accepted or unknown session, and with --strict on any untracked one. Exits 2 when it cannot
+tell, which includes a list whose signature does not verify. Standard library only.
 """
 import argparse
 import datetime
@@ -34,6 +38,8 @@ SCHEMA = "live/v1"
 VERIFIER = "private-ai-verifier/phala-direct/v1"
 DEFAULT_GATEWAY = "https://inference.phala.com"
 FAILING = ("not-accepted", "unknown")
+MODELS_REPOSITORY = "Phala-Network/confidential-models"
+ACCEPTED_SIGNER = f"https://github.com/{MODELS_REPOSITORY}/.github/workflows/accepted-releases.yml@refs/heads/main"
 
 
 class LiveError(Exception):
@@ -58,14 +64,28 @@ def rendered_at(models, ref, workload):
         return {cvm["cvm"]: digest for cvm, _, _, digest in rendered}
 
 
-def load_models(models):
-    """Per workload: its CVMs' domains, its accepted tags, and every release tag's {cvm: compose hash}."""
+def signed_on_main(path):
+    """Raise unless these exact bytes were signed by the accepted-releases workflow on the default branch."""
+    result = subprocess.run(["gh", "attestation", "verify", str(path), "-R", MODELS_REPOSITORY,
+                             "--cert-identity", ACCEPTED_SIGNER, "--deny-self-hosted-runners"], capture_output=True)
+    if result.returncode:
+        detail = (result.stderr or result.stdout).decode(errors="replace").strip().splitlines()
+        raise LiveError(f"{path}: no valid signature by {ACCEPTED_SIGNER}" + (f" ({detail[-1]})" if detail else ""))
+
+
+def load_models(models, verify=None):
+    """Per workload: its CVMs' domains, its accepted tags, and every release tag's {cvm: compose hash}.
+
+    `verify`, when given, is called with each accepted-releases.json and raises if its signature does not hold.
+    """
     models = Path(models)
     tags = git(models, "tag", "--list").split()
     workloads = {}
     for path in sorted((models / "workloads").glob("*/workload.json")):
         name = path.parent.name
         workload = json.loads(path.read_text())
+        if verify:
+            verify(path.parent / "accepted-releases.json")
         accepted = json.loads((path.parent / "accepted-releases.json").read_text())
         releases = {tag: rendered_at(models, tag, name) for tag in tags if tag.startswith(name + "/")}
         missing = sorted(set(accepted["releases"]) - set(releases))
@@ -75,6 +95,7 @@ def load_models(models):
             "domains": {domain: cvm["cvm"] for cvm in workload["cvms"] for domain in cvm["domains"]},
             "accepted": accepted["releases"],
             "accepted_version": accepted["version"],
+            "accepted_signed": bool(verify),
             "releases": releases,
         }
     return workloads
@@ -125,7 +146,8 @@ def compare(document, workloads, gateway, now=None):
         "observed_at": (now or datetime.datetime.now(datetime.timezone.utc)).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "gateway": gateway,
         "source": "/v1/aci/sessions as served; the gateway's own attestation is checked separately",
-        "workloads": {name: {"accepted": workload["accepted"], "accepted_version": workload["accepted_version"]}
+        "workloads": {name: {"accepted": workload["accepted"], "accepted_version": workload["accepted_version"],
+                             "accepted_signature_verified": workload.get("accepted_signed", False)}
                       for name, workload in workloads.items()},
         "counts": counts,
         "no_session": silent,
@@ -140,9 +162,11 @@ def main(argv=None):
     parser.add_argument("--sessions", type=Path, help="read a saved /v1/aci/sessions response instead of fetching")
     parser.add_argument("--out", type=Path)
     parser.add_argument("--strict", action="store_true", help="also fail on untracked endpoints")
+    parser.add_argument("--verify-accepted", action="store_true",
+                        help="require each accepted-releases.json to be signed on the default branch (needs gh and a token)")
     args = parser.parse_args(argv)
     try:
-        workloads = load_models(args.models)
+        workloads = load_models(args.models, signed_on_main if args.verify_accepted else None)
         document = json.loads(args.sessions.read_text()) if args.sessions else fetch_sessions(args.gateway)
     except (LiveError, subprocess.CalledProcessError, OSError, ValueError) as error:
         print(f"error: {error}", file=sys.stderr)

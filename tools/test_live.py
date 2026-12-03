@@ -1,6 +1,9 @@
 """Offline checks of live.py. Run: python3 -m unittest discover -s tools"""
 import datetime
+import json
+import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -53,6 +56,36 @@ class Compare(unittest.TestCase):
         self.assertEqual(got["counts"], {"accepted": 1, "not-accepted": 0, "unknown": 0, "untracked": 1})
         self.assertEqual(got["no_session"], ["demo/usw9-bb"], "a tracked CVM the gateway has no session for is listed")
         self.assertEqual(len(got["sessions"]), 2, "other verifiers' sessions are not Phala CVMs")
+
+
+class LoadModels(unittest.TestCase):
+    def clone(self, tmp):
+        directory = Path(tmp) / "workloads" / "demo"
+        directory.mkdir(parents=True)
+        (directory / "workload.json").write_text(json.dumps({"cvms": [{"cvm": "usw9-aa", "domains": ["demo.example.com"]}]}))
+        (directory / "accepted-releases.json").write_text(json.dumps({"version": 1, "releases": []}))
+        subprocess.run(["git", "init", "-q", tmp], check=True)
+        return directory / "accepted-releases.json"
+
+    def test_the_list_is_checked_before_it_is_read(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = self.clone(tmp)
+            seen = []
+            got = live.load_models(tmp, seen.append)
+            self.assertEqual(seen, [path])
+            self.assertTrue(got["demo"]["accepted_signed"])
+            self.assertFalse(live.load_models(tmp)["demo"]["accepted_signed"])
+
+    def test_an_unsigned_list_stops_the_comparison(self):
+        def refuse(path):
+            raise live.LiveError(f"{path}: no valid signature")
+        with tempfile.TemporaryDirectory() as tmp:
+            self.clone(tmp)
+            with self.assertRaises(live.LiveError):
+                live.load_models(tmp, refuse)
+
+    def test_the_signer_is_the_accepted_releases_workflow_on_main(self):
+        self.assertTrue(live.ACCEPTED_SIGNER.endswith("/.github/workflows/accepted-releases.yml@refs/heads/main"))
 
 
 if __name__ == "__main__":
