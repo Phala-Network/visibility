@@ -1,5 +1,8 @@
 # Data
 
+What is protected when a request is served, what Phala as the operator can still see, and what this
+specification does not protect.
+
 ## Protected
 
 For a request that enters on a TEE-only hostname:

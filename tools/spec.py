@@ -59,7 +59,7 @@ def problems(claims, repos):
     if len(set(names)) != len(names):
         found.append("repos.json lists a repository twice")
     for repo in repos.get("repos", []):
-        if set(repo) != {"repository", "source", "tcb", "role"} or repo["source"] not in ("public", "closed") \
+        if set(repo) != {"repository", "group", "source", "tcb", "role"} or repo["source"] not in ("public", "closed") \
                 or not isinstance(repo["tcb"], bool):
             found.append(f"repos.json: bad entry {repo.get('repository')}")
         elif repo["tcb"] and repo["source"] != "public":

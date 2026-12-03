@@ -1,0 +1,32 @@
+// Build and release: what is built, what is signed, and by whom, from source to an accepted release.
+digraph release {
+  rankdir=TB; fontname="Helvetica"; fontsize=12;
+  node [shape=box, style=rounded, fontname="Helvetica", fontsize=12]; edge [fontname="Helvetica", fontsize=10];
+
+  subgraph cluster_images {
+    label="Image repositories: each builds in CI at a release tag"; class="group";
+    sglang [label="Phala-Network/sglang", class="repo"];
+    guard [label="Phala-Network/phala-inference-guard", class="repo"];
+    ingress [label="Dstack-TEE/dstack-examples\n(dstack-ingress)", class="repo"];
+  }
+  image [label="Image in the registry,\nnamed by digest", class="evidence"];
+  provenance [label="Build attestation\n(Sigstore)", class="evidence"];
+
+  subgraph cluster_models {
+    label="Phala-Network/confidential-models"; class="group";
+    template [label="Compose template:\nimages by digest,\nweights by revision", class="repo"];
+    publish [label="release-publish.yml\nat the release tag", class="step"];
+    accept [label="accepted-releases.yml\non main", class="step"];
+  }
+  release [label="Release <workload>/<date>:\nmeasurements.json and one\napp-compose per CVM, signed", class="evidence"];
+  accepted [label="accepted-releases.json,\nversioned and signed", class="evidence"];
+
+  sglang -> image; guard -> image; ingress -> image;
+  sglang -> provenance; guard -> provenance; ingress -> provenance;
+  image -> template [label="pinned by digest"];
+  template -> publish [label="rendered at the tag"];
+  provenance -> publish [label="verified before\nanything is published"];
+  publish -> release [label="SHA-256 of each\napp-compose = compose hash"];
+  release -> accept [label="added by a\nreviewed change"];
+  accept -> accepted;
+}
