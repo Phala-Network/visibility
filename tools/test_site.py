@@ -26,25 +26,116 @@ class Rich(unittest.TestCase):
         self.assertEqual(got, 'Run <code>a&lt;b</code> then see <a href="https://example.com/x">https://example.com/x</a>, or &lt;script&gt;.')
 
 
+def fake_dot(source):
+    return "<svg><title>drawn</title></svg>"
+
+
+def revision(name, files, subject="A change", event=None):
+    return {"revision": name, "commit": name * 4, "at": "2026-12-01T10:00:00+00:00", "subject": subject,
+            "event": event, "decision": None, "files": files}
+
+
 class Build(unittest.TestCase):
+    def build(self, tmp, **options):
+        options.setdefault("revisions", [])
+        return site.build(Path(tmp) / "out", dot=fake_dot, **options), Path(tmp) / "out"
+
     def test_writes_the_page_and_the_files_for_programs(self):
         with tempfile.TemporaryDirectory() as tmp:
             live_path = Path(tmp) / "in.json"
             live_path.write_text(json.dumps(LIVE))
-            names = site.build(Path(tmp) / "out", live_path=live_path)
-            self.assertEqual(names, ["claims.json", "index.html", "live.json", "llms.txt", "repos.json"])
-            page = (Path(tmp) / "out" / "index.html").read_text()
-            claims = json.loads((Path(tmp) / "out" / "claims.json").read_text())
+            names, out = self.build(tmp, live_path=live_path)
+            self.assertEqual(names, ["claims.json", "index.html", "live.json", "llms.txt", "page.md", "repo", "repos.json",
+                                     "revisions.json"])
+            page = (out / "index.html").read_text()
+            claims = json.loads((out / "claims.json").read_text())
             for claim in claims["claims"]:
                 self.assertIn(f'id="{claim["id"]}"', page)
             self.assertIn("demo/&lt;model&gt;", page)
             self.assertIn("demo/usw9-bb", page)
-            self.assertNotIn("<script", page)
+            self.assertNotIn("<script src", page)
+            self.assertIn("<title>drawn</title>", page)
+            self.assertIn("Not a committed revision", page)
 
     def test_a_build_without_live_data_says_so(self):
         with tempfile.TemporaryDirectory() as tmp:
-            self.assertNotIn("live.json", site.build(tmp))
-            self.assertIn("No live comparison is included", (Path(tmp) / "index.html").read_text())
+            names, out = self.build(tmp)
+            self.assertNotIn("live.json", names)
+            self.assertIn("No live comparison is included", (out / "index.html").read_text())
+
+    def test_the_markdown_copy_holds_the_whole_specification(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            _, out = self.build(tmp)
+            markdown = (out / "page.md").read_text()
+            files = site.working_files()
+            for name, text in files.items():
+                if name.endswith((".dot", "repos.json")) or (name.endswith(".md") and not name.startswith("flowcharts/")):
+                    self.assertIn(text.strip(), markdown, name)
+            page = (out / "index.html").read_text()
+            self.assertIn('id="copy"', page)
+            self.assertIn(site.html.escape(markdown, quote=False), page)
+
+    def test_every_repository_has_a_page(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            _, out = self.build(tmp)
+            repos = json.loads((out / "repos.json").read_text())["repos"]
+            for repo in repos:
+                page = (out / "repo" / f"{site.repo_slug(repo['repository'])}.html").read_text()
+                self.assertIn(site.html.escape(repo["repository"]), page)
+            self.assertIn("gateway/measured-compose", (out / "repo" / "Dstack-TEE--private-ai-gateway.html").read_text())
+
+
+class Revisions(unittest.TestCase):
+    def test_each_past_revision_is_a_page_and_the_latest_is_the_site_root(self):
+        files = site.working_files()
+        older = dict(files, **{"concepts.md": "# Concepts\n\nAn earlier wording.\n"})
+        older.pop("flowcharts/request.dot")
+        history = [revision("aaaaaaaaaaaa", files, "Newest", event="release demo/2026-12-01"), revision("bbbbbbbbbbbb", older, "Older")]
+        with tempfile.TemporaryDirectory() as tmp:
+            site.build(tmp, revisions=history, dot=fake_dot)
+            out = Path(tmp)
+            latest = (out / "index.html").read_text()
+            self.assertIn("Revision <code>aaaaaaaaaaaa</code>", latest)
+            self.assertIn("release demo/2026-12-01", latest)
+            self.assertIn('href="r/bbbbbbbbbbbb/"', latest)
+            self.assertFalse((out / "r" / "aaaaaaaaaaaa").exists())
+            past = (out / "r" / "bbbbbbbbbbbb" / "index.html").read_text()
+            self.assertIn("An earlier wording.", past)
+            self.assertIn("You are reading a past revision", past)
+            self.assertNotIn('id="live"', past)
+            self.assertIn("An earlier wording.", (out / "r" / "bbbbbbbbbbbb" / "page.md").read_text())
+            listed = json.loads((out / "revisions.json").read_text())["revisions"]
+            self.assertEqual([entry["page"] for entry in listed], ["page.md", "r/bbbbbbbbbbbb/page.md"])
+
+    def test_a_changed_working_tree_is_not_passed_off_as_the_latest_revision(self):
+        files = site.working_files()
+        history = [revision("aaaaaaaaaaaa", dict(files, **{"data.md": "# Data\n\nOld.\n"}))]
+        with tempfile.TemporaryDirectory() as tmp:
+            site.build(tmp, revisions=history, dot=fake_dot)
+            self.assertIn("Not a committed revision", (Path(tmp) / "index.html").read_text())
+            self.assertTrue((Path(tmp) / "r" / "aaaaaaaaaaaa" / "index.html").exists())
+
+    def test_history_reads_the_commits_that_changed_the_specification(self):
+        got = site.history()
+        self.assertTrue(got)
+        self.assertRegex(got[0]["revision"], r"^[0-9a-f]{12}$")
+        self.assertIn("claims.json", got[-1]["files"])
+
+
+class Markdown(unittest.TestCase):
+    def test_blocks(self):
+        got = site.md.to_html("# T\n\nA `c<d` and *e* and **f**.\n\n- one\n  more\n- two\n\n1. x\n\n| a | b |\n| --- | --- |\n| 1 | 2 |\n\n```sh\nx < y\n```\n<!-- gone -->", shift=1)
+        self.assertIn('<h2 id="t">T</h2>', got)
+        self.assertIn("<p>A <code>c&lt;d</code> and <em>e</em> and <strong>f</strong>.</p>", got)
+        self.assertIn("<ul><li>one more</li><li>two</li></ul>", got)
+        self.assertIn("<ol><li>x</li></ol>", got)
+        self.assertIn("<td>1</td><td>2</td>", got)
+        self.assertIn("<pre><code>x &lt; y</code></pre>", got)
+        self.assertNotIn("gone", got)
+
+    def test_links_between_specification_files_point_into_the_page(self):
+        got = site.md.inline("[a](contracts/boundary.md) [b](data.md) [c](https://example.com/x)", site.spec_link)
+        self.assertEqual(got, '<a href="#boundary">a</a> <a href="#doc-data">b</a> <a href="https://example.com/x">c</a>')
 
 
 if __name__ == "__main__":

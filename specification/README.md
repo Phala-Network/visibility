@@ -9,8 +9,9 @@ Read in this order:
 1. [concepts.md](concepts.md): the few ideas everything else builds on.
 2. [data.md](data.md): what is protected, and what the operator can still see.
 3. [contracts/](contracts/): the statements, by subject.
-4. [claims.json](claims.json): the same statements as data, with the evidence and the check for each.
-5. [repos.json](repos.json): every repository involved, and whether its code can reach protected data.
+4. [flowcharts/](#flowcharts): the paths through the service, as diagrams.
+5. [claims.json](claims.json): the same statements as data, with the evidence and the check for each.
+6. [repos.json](repos.json): every repository involved, and whether its code can reach protected data.
 
 ## Levels
 
@@ -41,5 +42,5 @@ repository or its site on trust: they index the evidence and do not hold it.
 
 ## Changes
 
-This model changes when a release of a repository in `repos.json` changes what is true. The history of this
-directory is the history of the model.
+These documents change when a release of a repository in `repos.json` changes what is true. Every commit that
+changes this directory is a revision; the site lists them and keeps each one readable.
