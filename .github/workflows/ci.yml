@@ -19,3 +19,4 @@ jobs:
           persist-credentials: false
       - run: python3 -m unittest discover -s tools -v
       - run: python3 tools/spec.py check
+      - run: python3 tools/site.py --out "$RUNNER_TEMP/site"
