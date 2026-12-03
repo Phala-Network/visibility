@@ -84,10 +84,10 @@
       "repository": "control plane",
       "source": "closed",
       "tcb": false,
-      "role": "Authentication, routing, rate limits and billing. Receives no prompt or response: see gateway/control-plane-receives-no-content."
+      "role": "Authentication, routing and rate limits. Receives no prompt or response: see gateway/control-plane-receives-no-content."
     },
     {
-      "repository": "account and billing backend",
+      "repository": "account backend",
       "source": "closed",
       "tcb": false,
       "role": "Accounts, keys, payments and the model catalogue. Not on the request path."
