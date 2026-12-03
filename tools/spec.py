@@ -55,6 +55,10 @@ def problems(claims, repos):
     for reference in set(re.findall(r"\b((?:%s)/[a-z0-9][a-z0-9-]*)\b" % "|".join(map(re.escape, subjects)), text)):
         if reference not in seen and not reference.startswith(("workload/<", "gateway/<")):
             found.append(f"a claim refers to {reference}, which does not exist")
+    organisations = repos.get("organisations")
+    if not isinstance(organisations, list) or not organisations or not all(isinstance(name, str) for name in organisations):
+        found.append("repos.json: `organisations` must list the organisations whose public repositories are inventoried")
+        organisations = []
     names = [repo.get("repository") for repo in repos.get("repos", [])]
     if len(set(names)) != len(names):
         found.append("repos.json lists a repository twice")
@@ -64,6 +68,8 @@ def problems(claims, repos):
             found.append(f"repos.json: bad entry {repo.get('repository')}")
         elif repo["tcb"] and repo["source"] != "public":
             found.append(f"repos.json: {repo['repository']} can reach protected data but is not public")
+        elif repo["source"] == "public" and repo["repository"].split("/")[0] not in organisations:
+            found.append(f"repos.json: {repo['repository']} is in an organisation that `organisations` does not list")
     if found:
         return found  # the pages are rendered from valid data only
     for subject in subjects:

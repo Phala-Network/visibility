@@ -1,6 +1,11 @@
 {
   "schema": "repos/v1",
-  "_comment": "`tcb` is true when the repository's code runs where it can reach protected data, so a change to it can change what is true of the service. `group` is where the site lists it.",
+  "_comment": "Every repository that is part of the service. `tcb` is true when the repository's code runs where it can reach protected data, so a release of it can change what is true of the service. `group` is where the site lists it. Every other public repository of the organisations in `organisations` is outside the trusted base: no gateway or workload release pins it. The site lists them all.",
+  "organisations": [
+    "Phala-Network",
+    "Dstack-TEE",
+    "redpill-ai"
+  ],
   "repos": [
     {
       "repository": "Dstack-TEE/private-ai-gateway",
@@ -15,6 +20,13 @@
       "source": "public",
       "tcb": true,
       "role": "The measured image that clones the gateway at a pinned commit and builds it inside the CVM."
+    },
+    {
+      "repository": "Phala-Network/dcap-qvl",
+      "group": "Gateway",
+      "source": "public",
+      "tcb": true,
+      "role": "Quote verification library the gateway builds in to verify TDX quotes."
     },
     {
       "repository": "Phala-Network/confidential-models",
@@ -59,6 +71,13 @@
       "role": "Companion of phala-inference-guard in front of speech and OCR models."
     },
     {
+      "repository": "Dstack-TEE/vllm-proxy",
+      "group": "Model workloads",
+      "source": "public",
+      "tcb": true,
+      "role": "Runs in front of the engine in some model CVMs: authenticates requests, serves the CVM's attestation and signs responses."
+    },
+    {
       "repository": "Phala-Network/kev",
       "group": "Model workloads",
       "source": "public",
@@ -77,7 +96,7 @@
       "group": "Platform",
       "source": "public",
       "tcb": true,
-      "role": "Reproducible build of the dstack OS image the CVMs boot."
+      "role": "Reproducible build of the dstack OS image for the 0.5 line. Archived: later OS images are built from Dstack-TEE/dstack."
     },
     {
       "repository": "Dstack-TEE/dstack-examples",
