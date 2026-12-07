@@ -1,0 +1,176 @@
+# Model workloads
+
+<!-- Generated from ../claims.json by tools/spec.py. Edit the data, not this page. -->
+
+A model workload is the second hop: a confidential VM that runs an inference engine and its supporting containers from one Docker Compose file. The source of those files, and the releases that tie a compose hash to source, are in https://github.com/Phala-Network/confidential-models.
+
+## `workload/compose-in-accepted-release`
+
+The compose hash the gateway verified for a tracked CVM is the hash that an accepted release of its workload renders for that CVM.
+
+**Level:** `cryptographic`. Checkable from quotes, signatures and hashes.
+
+**Evidence**
+
+- https://inference.phala.com/v1/aci/sessions: each session's `endpoint` (an https:// origin) and `claims.extra.compose_hash`
+- https://github.com/Phala-Network/confidential-models tags and accepted-releases.json
+
+**Check**
+
+1. Verify gateway/measured-compose, so that the session list is the attested gateway's.
+2. Find the sessions whose `endpoint` is https:// followed by one of the workload's domains, and read `claims.extra.compose_hash`.
+3. At each accepted tag, run `python3 tools/render.py hash WORKLOAD` and compare. tools/live.py in this repository does this for every workload.
+
+**Limits**
+
+- The CVM's quote is verified by the gateway, not by you: a model workload does not serve its attestation without a credential.
+- Covers CVMs the gateway has a session with at the time you look.
+- `compose_hash_verified` in a session means the hash was verified to be the one in the CVM's quote. It does not mean the hash is an accepted one.
+
+## `workload/hash-reproducible`
+
+A release's compose hashes can be recomputed from its tagged source with the Python standard library alone.
+
+**Level:** `cryptographic`. Checkable from quotes, signatures and hashes.
+
+**Evidence**
+
+- https://github.com/Phala-Network/confidential-models at the release tag: workloads/WORKLOAD/, pre-launch/, tools/render.py
+
+**Check**
+
+1. Clone at the tag.
+2. `python3 tools/render.py render WORKLOAD --out out`, then the SHA-256 of each out/WORKLOAD/app-compose.*.json (`sha256sum`, or `shasum -a 256` on macOS).
+3. Compare with the release's measurements.json.
+
+## `workload/release-signed`
+
+A release's files were produced by the release workflow at that tag, on a GitHub-hosted runner, and are recorded in a public transparency log.
+
+**Level:** `cryptographic`. Checkable from quotes, signatures and hashes.
+
+**Evidence**
+
+- Release assets and their attestations
+- https://github.com/Phala-Network/confidential-models/blob/main/.github/workflows/release-publish.yml
+
+**Check**
+
+1. `gh attestation verify measurements.json -R Phala-Network/confidential-models --cert-identity https://github.com/Phala-Network/confidential-models/.github/workflows/release-publish.yml@refs/tags/TAG --deny-self-hosted-runners`, with TAG the release tag, such as all-minilm-l6-v2/2026-12-07. Exit status 0 means verified; add `--format json` to see who signed.
+
+**Limits**
+
+- Rests on GitHub Actions' identity tokens and on Sigstore.
+- The signature shows the release was published, not that it is still accepted. See supply-chain/accepted-list.
+
+## `workload/measured-settings`
+
+Each tracked CVM's measured settings have secure time on, logs not public, attestation data public, and no environment variable name that grants shell access; its pre-launch script is pinned by hash.
+
+**Level:** `cryptographic`. Checkable from quotes, signatures and hashes.
+
+**Evidence**
+
+- app-compose.<app_id>.json of the release
+- https://github.com/Phala-Network/confidential-models/blob/main/tools/policy.json
+
+**Check**
+
+1. Read the fields in app-compose.<app_id>.json, whose SHA-256 is the compose hash.
+2. `python3 tools/render.py check WORKLOAD` at the tag applies the same rules.
+
+**Limits**
+
+- The values of sealed environment variables are not measured, only their names.
+
+## `workload/images-pinned`
+
+Every container image a tracked CVM runs is named by sha256 digest in its measured compose.
+
+**Level:** `cryptographic`. Checkable from quotes, signatures and hashes.
+
+**Evidence**
+
+- docker-compose.<app_id>.yaml and measurements.json of the release
+
+**Check**
+
+1. Read `images` in measurements.json. In the compose, the digests are on the lines that define each image (the `x-...-image` anchors that the `image:` lines refer to).
+
+**Limits**
+
+- A digest fixes which image runs. It does not say what the image was built from. See workload/image-provenance.
+
+## `workload/image-provenance`
+
+For each image, a release records either a build attestation that was verified, with the repository, workflow, ref and commit it names, or null.
+
+**Level:** `cryptographic`. Checkable from quotes, signatures and hashes.
+
+**Evidence**
+
+- `images[].provenance` in measurements.json
+- https://github.com/Phala-Network/confidential-models/blob/main/tools/policy.json
+
+**Check**
+
+1. For an image with a recorded provenance: `gh attestation verify oci://REPOSITORY@DIGEST -R RECORDED_REPOSITORY --deny-self-hosted-runners`, with the three values from that image's entry.
+
+**Limits**
+
+- A null entry is a third-party image: no attestation was verified, which does not mean the image is suspect.
+- A release cannot be made with an image Phala or dstack builds unless its attestation verifies.
+
+## `workload/phala-images-from-public-source`
+
+The images Phala builds (sglang, phala-inference-guard, pig-tail, cvm-log-collector, kev) are built from the public source commits their releases name.
+
+**Level:** `declared`. Not checkable from outside today. Phala's statement.
+
+**Evidence**
+
+- Each image repository's release notes
+- Each repository's image workflow, which builds at a release tag and attests the digest
+
+**Limits**
+
+- The image workflows build and attest in CI from the next release of each repository on. Images published before that were built and pushed by hand and carry no attestation.
+- No tracked workload uses one of these images yet. When one does, its release records the verified attestation and this claim is covered by workload/image-provenance.
+
+## `workload/weights-revision`
+
+A tracked CVM downloads model weights at the Hugging Face revision its measured compose names, and where the compose lists file hashes, refuses to start if a file differs.
+
+**Level:** `source`. True of public source that a cryptographic claim pins. Check by reading it.
+
+**Evidence**
+
+- docker-compose.<app_id>.yaml of the release: the download commands and the hash check
+- `model_revisions` in measurements.json
+
+**Check**
+
+1. Read the download services and the serving container's entrypoint in the compose.
+
+**Limits**
+
+- The platform does not hash-verify weights. Integrity of a revision rests on Hugging Face unless the compose checks file hashes itself.
+
+## `workload/gpu-evidence`
+
+For a CVM with GPUs, the gateway accepted NVIDIA attestation evidence for them, bound to the same nonce as the CPU quote.
+
+**Level:** `cryptographic`. Checkable from quotes, signatures and hashes.
+
+**Evidence**
+
+- `claims.gpu_attested` and the `gpu_*` and `num_gpus` fields under `claims.extra` of the session at /v1/aci/sessions
+
+**Check**
+
+1. Read the session's claims.
+
+**Limits**
+
+- In the gateway's words, this does not authenticate GPU identity or bind the GPU to the serving CPU TEE.
+- A workload that runs on CPU only has `num_gpus` 0 and no GPU evidence; this claim does not apply to it.

@@ -1,0 +1,349 @@
+"""Offline checks of site.py. Run: python3 -m unittest discover -s tools"""
+import json
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import site as _stdlib_site  # noqa: F401  (the standard library's `site` is already loaded under this name)
+import importlib.util
+
+SPEC = importlib.util.spec_from_file_location("visibility_site", Path(__file__).resolve().parent / "site.py")
+site = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(site)
+
+LIVE = {"observed_at": "2026-12-03T00:00:00Z", "gateway": "https://gateway.example.com",
+        "counts": {"accepted": 1, "not-accepted": 0, "unknown": 0, "untracked": 1}, "no_session": ["demo/" + "2" * 40],
+        "sessions": [{"endpoint": "demo.example.com", "model": "demo/<model>", "status": "accepted",
+                      "release": "demo/2026-12-01", "compose_hash": "a" * 64},
+                     {"endpoint": "other.example.com", "model": None, "status": "untracked", "release": None, "compose_hash": None}]}
+
+
+class Rich(unittest.TestCase):
+    def test_escapes_then_marks_code_and_links(self):
+        got = site.rich("Run `a<b` then see https://example.com/x, or <script>.")
+        self.assertEqual(got, 'Run <code>a&lt;b</code> then see <a href="https://example.com/x">https://example.com/x</a>, or &lt;script&gt;.')
+
+
+def revision(name, files, subject="A change", event=None):
+    return {"revision": name, "commit": name * 4, "at": "2026-12-01T10:00:00+00:00", "subject": subject,
+            "event": event, "decision": None, "files": files}
+
+
+class Build(unittest.TestCase):
+    def build(self, tmp, **options):
+        options.setdefault("revisions", [])
+        return site.build(Path(tmp) / "out", **options), Path(tmp) / "out"
+
+    def test_writes_the_page_and_the_files_for_programs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            live_path = Path(tmp) / "in.json"
+            live_path.write_text(json.dumps(LIVE))
+            names, out = self.build(tmp, live_path=live_path)
+            self.assertEqual(names, ["claims.json", "index.html", "live.json", "llms.txt", "page.md", "repo", "repos.json",
+                                     "revisions.json", "tasks"])
+            page = (out / "index.html").read_text()
+            claims = json.loads((out / "claims.json").read_text())
+            for claim in claims["claims"]:
+                self.assertIn(f'id="{claim["id"]}"', page)
+            for subject in claims["subjects"]:
+                self.assertIn(f'href="#contract-{subject}"', page)
+                self.assertIn(f'<dialog id="contract-{subject}">', page)
+            self.assertIn("other.example.com", page)
+            self.assertLess(page.index('id="agent"'), page.index('id="running"'))
+            self.assertLess(page.index('id="running"'), page.index('id="claims"'))
+            self.assertLess(page.index('id="claims"'), page.index('id="changes"'))
+            self.assertNotIn("<script src", page)
+            self.assertIn('id="flow-request"', page)
+            self.assertIn("Uncommitted changes", page)
+
+    def test_a_build_without_live_data_says_so(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            names, out = self.build(tmp)
+            self.assertNotIn("live.json", names)
+            self.assertIn("No release data is included", (out / "index.html").read_text())
+
+    def test_the_markdown_copy_holds_the_whole_specification(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            _, out = self.build(tmp)
+            markdown = (out / "page.md").read_text()
+            files = site.working_files()
+            for name, text in files.items():
+                if name.endswith("repos.json") or name.endswith(".md"):
+                    self.assertIn(text.strip(), markdown, name)
+            page = (out / "index.html").read_text()
+            self.assertIn('data-copy="page-md"', page)
+            self.assertIn(site.html.escape(markdown, quote=False), page)
+
+    def test_every_repository_has_a_page(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            _, out = self.build(tmp)
+            repos = json.loads((out / "repos.json").read_text())["repos"]
+            for repo in repos:
+                page = (out / "repo" / f"{site.repo_slug(repo['repository'])}.html").read_text()
+                self.assertIn(site.html.escape(repo["repository"]), page)
+            self.assertIn("gateway/measured-compose", (out / "repo" / "Dstack-TEE--private-ai-gateway.html").read_text())
+
+    def test_repository_releases_show_on_the_index_and_the_repository_page(self):
+        found = {"schema": "repo-releases/v1", "fetched_at": "2026-12-03T00:00:00Z", "inventory": self.inventory(), "repos": {"Phala-Network/sglang": [
+            {"tag": "phala-v9", "commit": "c" * 40, "published_at": "2026-12-01T00:00:00Z", "url": "https://example.com/r"},
+            {"tag": "phala-v8", "commit": None, "published_at": None, "url": "https://example.com/q"}]}}
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "repo-releases.json"
+            path.write_text(json.dumps(found))
+            names, out = self.build(tmp, repo_releases_path=path)
+            self.assertIn("repo-releases.json", names)
+            self.assertIn("phala-v9 · Dec 1, 2026", (out / "index.html").read_text())
+            page = (out / "repo" / "Phala-Network--sglang.html").read_text()
+            self.assertIn("phala-v8", page)
+            self.assertIn("cccccccc", page)
+
+    def inventory(self, extra=()):
+        repos = json.loads((site.spec.SPEC / "repos.json").read_text())
+        found = {name: [] for name in repos["organisations"]}
+        for repo in repos["repos"]:
+            if repo["source"] == "public":
+                found[repo["repository"].split("/")[0]].append({"repository": repo["repository"], "description": "", "archived": False})
+        for name, archived in extra:
+            found[name.split("/")[0]].append({"repository": name, "description": "An <old> thing", "archived": archived})
+        return found
+
+    def test_every_other_public_repository_is_listed_as_outside_the_trusted_base(self):
+        document = {"schema": "repo-releases/v1", "fetched_at": "2026-12-03T00:00:00Z", "repos": {},
+                    "inventory": self.inventory([("Phala-Network/old-thing", True)])}
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "repo-releases.json"
+            path.write_text(json.dumps(document))
+            _, out = self.build(tmp, repo_releases_path=path)
+            page = (out / "index.html").read_text()
+            self.assertIn('id="inventory"', page)
+            self.assertIn("Phala-Network/old-thing", page)
+            self.assertIn("An &lt;old&gt; thing", page)
+            self.assertIn("1 other public repositories (1 archived)", page)
+            self.assertIn("`old-thing` (archived)", (out / "page.md").read_text())
+
+    def test_a_repository_of_the_service_must_be_public_in_its_organisation(self):
+        document = {"schema": "repo-releases/v1", "fetched_at": "2026-12-03T00:00:00Z", "repos": {}, "inventory": self.inventory()}
+        document["inventory"]["Phala-Network"] = [r for r in document["inventory"]["Phala-Network"] if r["repository"] != "Phala-Network/sglang"]
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "repo-releases.json"
+            path.write_text(json.dumps(document))
+            with self.assertRaises(SystemExit) as raised:
+                self.build(tmp, repo_releases_path=path)
+            self.assertIn("Phala-Network/sglang", str(raised.exception))
+
+    def test_nothing_that_is_a_link_holds_another_link(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            _, out = self.build(tmp)
+            page = (out / "index.html").read_text()
+            for row in site.re.findall(r'<a class="(?:row|repo|chip)".*?</a>', page, flags=site.re.S):
+                self.assertEqual(row.count("<a "), 1, row[:120])
+
+    def test_a_repository_is_found_by_its_full_or_its_distinctive_short_name(self):
+        self.assertTrue(site.mentions("Phala-Network/pig-tail", "runs pig-tail beside it"))
+        self.assertTrue(site.mentions("Dstack-TEE/dstack", "see Dstack-TEE/dstack."))
+        self.assertFalse(site.mentions("Dstack-TEE/dstack", "a dstack CVM"))
+        self.assertFalse(site.mentions("Phala-Network/kev", "Phala-Network/kev-other"))
+
+
+ONE, TWO, THREE = "1" * 40, "2" * 40, "3" * 40
+RELEASE = {"release": "demo/2026-12-01", "url": "https://example.com/r",
+           "apps": [{"app_id": ONE, "compose_hash": "a" * 64}, {"app_id": TWO, "compose_hash": "b" * 64}],
+           "source_commit": "c" * 40, "os": {"name": "dstack-9"}, "model_revisions": ["d" * 40], "images": [
+               {"repository": "ghcr.io/us/engine", "tag": "v1", "digest": "sha256:" + "e" * 64,
+                "provenance": {"repository": "Us/engine", "workflow": ".github/workflows/r.yml", "ref": "refs/tags/v1", "commit": "f" * 40}},
+               {"repository": "docker.io/library/plain", "tag": "3", "digest": "sha256:" + "1" * 64, "provenance": None}]}
+DOCUMENT = {"schema": "releases/v1", "source": "s", "workloads": {"demo": {
+    "models": ["demo/<model>"], "accepted_sequence": 3, "enforce": False, "accepted": [RELEASE],
+    "apps": [{"app_id": ONE, "kms": "base", "domains": ["demo.example.com"]},
+             {"app_id": TWO, "kms": "base", "domains": ["two.example.com"]},
+             {"app_id": THREE, "kms": "fast-eth", "domains": ["three.example.com"]}]}}}
+
+
+class Chains(unittest.TestCase):
+    def live(self):
+        result = json.loads(json.dumps(LIVE))
+        result["sessions"].append({"endpoint": "two.example.com", "model": "demo/<model>", "status": "unknown", "release": None,
+                                   "compose_hash": "9" * 64})
+        return result
+
+    def test_each_app_gets_a_verdict_and_the_workload_the_worst_of_them(self):
+        (chain,) = site.chains(DOCUMENT, self.live())
+        self.assertEqual({app["app_id"]: app["verdict"] for app in chain["apps"]}, {ONE: "match", TWO: "differs", THREE: "absent"})
+        self.assertEqual({app["app_id"]: app["expected"] for app in chain["apps"]}, {ONE: "a" * 64, TWO: "b" * 64, THREE: None})
+        self.assertEqual(chain["verdict"], "differs")
+        self.assertEqual(site.chains(DOCUMENT, None)[0]["verdict"], "unobserved")
+        only_good = json.loads(json.dumps(DOCUMENT))
+        only_good["workloads"]["demo"]["apps"] = only_good["workloads"]["demo"]["apps"][:1]
+        self.assertEqual(site.chains(only_good, self.live())[0]["verdict"], "match")
+
+    def test_a_model_is_one_row_that_opens_into_its_evidence(self):
+        page = site.page(site.working_files(), None, [], release_document=DOCUMENT, live_result=self.live())
+        self.assertEqual(page.count('<details class="run"'), 1)
+        self.assertNotIn('<details class="run" id="run-demo" open', page)  # a row opens only when asked to
+        row = page[page.index('id="run-demo"'):page.index("</details>", page.index('id="run-demo"'))]
+        self.assertIn("demo/&lt;model&gt;", row)
+        self.assertIn("1 of 3 apps", row)
+        self.assertIn("does not run an accepted release", row)
+        for value in ("9" * 12, "b" * 12, "two.example.com", "no session", "1 of 2 also carry a verified build attestation"):
+            self.assertIn(value, row)
+        self.assertIn('data-copy="task-demo"', row)
+        box = page[page.index('id="agent"'):page.index("</section>", page.index('id="agent"'))]
+        self.assertEqual(box.count("<button"), 1)  # the whole page; a model's own check is in its row
+        self.assertNotIn("{", site.re.sub(r"<[^>]+>", "", box))
+
+    def test_many_models_stay_folded(self):
+        many = json.loads(json.dumps(DOCUMENT))
+        many["workloads"]["other"] = dict(many["workloads"]["demo"], apps=[{"app_id": ONE, "kms": "base", "domains": ["demo.example.com"]}])
+        page = site.page(site.working_files(), None, [], release_document=many, live_result=self.live())
+        self.assertEqual(page.count('<details class="run"'), 2)
+        self.assertIn("1 of 2 tracked models run an accepted release on every CVM", page)
+
+    def test_a_task_gives_an_agent_everything_it_needs_and_no_verdict_to_trust(self):
+        (chain,) = site.chains(DOCUMENT, self.live())
+        task = site.task_markdown(chain, "https://gateway.example.com")
+        for needed in ("https://gateway.example.com/v1/aci/sessions", "two.example.com", "three.example.com", "accepted-releases.yml@refs/heads/main",
+                       "release-publish.yml@refs/tags/demo/2026-12-01", "tools/render.py hash demo", "nothing below is evidence"):
+            self.assertIn(needed, task)
+
+    def test_the_markdown_copy_puts_the_state_and_the_checks_before_the_specification(self):
+        markdown = site.page_markdown(site.working_files(), None, DOCUMENT, self.live())
+        self.assertLess(markdown.index("## Live comparison"), markdown.index("## Checks, one per tracked workload"))
+        self.assertLess(markdown.index("### Check `demo`"), markdown.index("*The specification begins here.*"))
+
+    def test_the_claims_step_is_three_numbers_and_one_row_per_subject(self):
+        page = site.page(site.working_files(), None, [])
+        claims = json.loads(site.working_files()["claims.json"])
+        step = page[page.index('id="claims"'):page.index('id="changes"')]
+        self.assertEqual(step.count('class="col '), 3)
+        self.assertEqual(step.count('class="row"'), len(claims["subjects"]))
+        self.assertNotIn(claims["claims"][0]["claim"], step)  # the statements are one click away, not all on the page
+
+    def test_the_key_swatches_share_no_class_with_other_parts_of_the_page(self):
+        page = site.page(site.working_files(), None, [])
+        swatches = site.re.findall(r'<i class="([^"]+)"></i>', page)
+        self.assertEqual(len(swatches), len(site.KEY))
+        for classes in swatches:
+            for name in classes.split():
+                self.assertTrue(name == "sw" or name.startswith("sw-"), name)
+
+    def test_sections_carry_no_numbers_and_the_data_files_are_one_line_in_the_footer(self):
+        page = site.page(site.working_files(), None, [])
+        self.assertNotIn('class="n">1<', page)
+        self.assertNotIn("Files for programs", page)
+        footer = page[page.index("<footer>"):page.index("</footer>")]
+        self.assertIn('href="llms.txt"', footer)
+
+    def test_no_id_is_used_twice(self):
+        page = site.page(site.working_files(), None, [], release_document=DOCUMENT, live_result=self.live())
+        ids = site.re.findall(r' id="([^"]+)"', page)
+        self.assertEqual(sorted(set(ids)), sorted(ids))
+
+    def test_no_python_value_leaks_into_the_page(self):
+        page = site.page(site.working_files(), None, [], release_document=DOCUMENT, live_result=self.live())
+        visible = site.re.sub(r"<(script|style)\b.*?</\1>", "", page, flags=site.re.S)
+        visible = site.re.sub(r"<[^>]+>", " ", visible)
+        for leak in ("{'", "': '", "None", "True,", "[{"):
+            self.assertNotIn(leak, visible, leak)
+
+class Revisions(unittest.TestCase):
+    def test_each_past_revision_is_a_page_and_the_latest_is_the_site_root(self):
+        files = site.working_files()
+        older = dict(files, **{"concepts.md": "# Concepts\n\nAn earlier wording.\n"})
+        older.pop("flows.json")
+        history = [revision("aaaaaaaaaaaa", files, "Newest", event="release demo/2026-12-01"), revision("bbbbbbbbbbbb", older, "Older")]
+        with tempfile.TemporaryDirectory() as tmp:
+            site.build(tmp, revisions=history)
+            out = Path(tmp)
+            latest = (out / "index.html").read_text()
+            self.assertIn("Revision aaaaaaaaaaaa · Dec 1, 2026", latest)
+            self.assertIn("release demo/2026-12-01", latest)
+            self.assertIn('href="r/bbbbbbbbbbbb/"', latest)
+            self.assertFalse((out / "r" / "aaaaaaaaaaaa").exists())
+            past = (out / "r" / "bbbbbbbbbbbb" / "index.html").read_text()
+            self.assertIn("An earlier wording.", past)
+            self.assertIn("You are reading a past revision", past)
+            self.assertNotIn('id="running"', past)
+            self.assertIn("Past revision bbbbbbbbbbbb", past)
+            self.assertIn("An earlier wording.", (out / "r" / "bbbbbbbbbbbb" / "page.md").read_text())
+            listed = json.loads((out / "revisions.json").read_text())["revisions"]
+            self.assertEqual([entry["page"] for entry in listed], ["page.md", "r/bbbbbbbbbbbb/page.md"])
+
+    def test_a_changed_working_tree_is_not_passed_off_as_the_latest_revision(self):
+        files = site.working_files()
+        history = [revision("aaaaaaaaaaaa", dict(files, **{"data.md": "# Data\n\nOld.\n"}))]
+        with tempfile.TemporaryDirectory() as tmp:
+            site.build(tmp, revisions=history)
+            self.assertIn("Uncommitted changes", (Path(tmp) / "index.html").read_text())
+            self.assertTrue((Path(tmp) / "r" / "aaaaaaaaaaaa" / "index.html").exists())
+
+    def test_history_reads_the_commits_that_changed_the_specification(self):
+        got = site.history()
+        self.assertTrue(got)
+        self.assertRegex(got[0]["revision"], r"^[0-9a-f]{12}$")
+        self.assertIn("claims.json", got[-1]["files"])
+        root = site.subprocess.run(["git", "-C", str(site.ROOT), "rev-list", "--max-parents=0", "HEAD"],
+                                   check=True, capture_output=True, text=True).stdout.split()
+        self.assertIn(got[-1]["commit"], root)
+
+    def test_a_revision_is_described_by_what_it_changed(self):
+        files = site.working_files()
+        claims = json.loads(files["claims.json"])
+        older_claims = json.loads(files["claims.json"])
+        older_claims["claims"] = older_claims["claims"][1:]
+        older_claims["claims"][0] = dict(older_claims["claims"][0], claim="An earlier wording.")
+        repos = json.loads(files["repos.json"])
+        repos["repos"] = repos["repos"][1:]
+        older = dict(files, **{"claims.json": json.dumps(older_claims), "repos.json": json.dumps(repos), "data.md": "# Data\n\nOld.\n"})
+        got = " ".join(site.revision_summary(files, older))
+        self.assertIn(f"Claims added: {claims['claims'][0]['id']}.", got)
+        self.assertIn(f"Claims reworded: {claims['claims'][1]['id']}.", got)
+        self.assertIn("Repositories added: Dstack-TEE/private-ai-gateway.", got)
+        self.assertIn("Background text changed: data.", got)
+        self.assertIn("First revision", site.revision_summary(files, None)[0])
+        self.assertIn("no claim", site.revision_summary(files, dict(files, **{"claims.json": files["claims.json"] + " "}))[0])
+
+
+class Flows(unittest.TestCase):
+    def test_the_flows_are_well_formed_and_every_step_is_drawn(self):
+        document = json.loads((site.spec.SPEC / "flows.json").read_text())
+        self.assertEqual(site.flow.problems(document), [])
+        for one in document["flows"]:
+            drawn = site.flow.svg(one)
+            self.assertEqual(drawn.count('class="badge"'), len(one["edges"]))
+            for node in one["nodes"]:
+                self.assertIn(site.html.escape(node["title"]), drawn)
+
+    def test_a_step_without_an_edge_and_an_edge_without_a_step_are_problems(self):
+        document = json.loads((site.spec.SPEC / "flows.json").read_text())
+        document["flows"][0]["steps"].append("An extra step.")
+        document["flows"][1]["edges"][0]["n"] = 99
+        found = site.flow.problems(document)
+        self.assertTrue(any("step 7 has no edge" in problem for problem in found))
+        self.assertTrue(any("has no step" in problem for problem in found))
+
+    def test_every_repository_a_flow_names_is_in_repos_json(self):
+        known = {repo["repository"] for repo in json.loads((site.spec.SPEC / "repos.json").read_text())["repos"]}
+        for one in json.loads((site.spec.SPEC / "flows.json").read_text())["flows"]:
+            self.assertLessEqual(set(site.flow_repos(one)), known)
+
+
+class Markdown(unittest.TestCase):
+    def test_blocks(self):
+        got = site.md.to_html("# T\n\nA `c<d` and *e* and **f**.\n\n- one\n  more\n- two\n\n1. x\n\n| a | b |\n| --- | --- |\n| 1 | 2 |\n\n```sh\nx < y\n```\n<!-- gone -->", shift=1)
+        self.assertIn('<h2 id="t">T</h2>', got)
+        self.assertIn("<p>A <code>c&lt;d</code> and <em>e</em> and <strong>f</strong>.</p>", got)
+        self.assertIn("<ul><li>one more</li><li>two</li></ul>", got)
+        self.assertIn("<ol><li>x</li></ol>", got)
+        self.assertIn("<td>1</td><td>2</td>", got)
+        self.assertIn("<pre><code>x &lt; y</code></pre>", got)
+        self.assertNotIn("gone", got)
+
+    def test_links_between_specification_files_point_into_the_page(self):
+        got = site.md.inline("[a](contracts/boundary.md) [b](data.md) [c](https://example.com/x)", site.spec_link)
+        self.assertEqual(got, '<a href="#contract-boundary">a</a> <a href="#doc-data">b</a> <a href="https://example.com/x">c</a>')
+
+
+if __name__ == "__main__":
+    unittest.main()

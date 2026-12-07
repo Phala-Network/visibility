@@ -1,0 +1,100 @@
+{
+  "schema": "flows/v1",
+  "_comment": "Each flow is one path through the service. Nodes sit on a grid (col, row). `kind` is repo (a repository's code at a pinned version), evidence (a release artifact, signature, quote or published record), party (someone outside Phala), private (operated by Phala, not attested) or step. A `box` is an attested confidential VM around the nodes it lists. An edge's `n` is the step in `steps` it belongs to.",
+  "flows": [
+    {
+      "id": "request",
+      "title": "A request",
+      "summary": "The path one inference request takes, and who verifies whom.",
+      "nodes": [
+        {"id": "client", "col": 0, "row": 0, "kind": "party", "title": "Client", "lines": ["your SDK or agent"]},
+        {"id": "gateway", "col": 1, "row": 0, "kind": "repo", "title": "Gateway", "lines": ["private-ai-gateway"], "repo": "Dstack-TEE/private-ai-gateway"},
+        {"id": "guard", "col": 2, "row": 0, "kind": "repo", "title": "Guard", "lines": ["phala-inference-guard"], "repo": "Phala-Network/phala-inference-guard"},
+        {"id": "engine", "col": 3, "row": 0, "kind": "repo", "title": "Inference engine", "lines": ["sglang"], "repo": "Phala-Network/sglang"},
+        {"id": "control", "col": 1, "row": 1, "kind": "private", "title": "Control plane", "lines": ["not attested"]}
+      ],
+      "boxes": [
+        {"title": "Gateway CVM", "nodes": ["gateway"]},
+        {"title": "Model workload CVM", "nodes": ["guard", "engine"]}
+      ],
+      "edges": [
+        {"from": "client", "to": "gateway", "n": 1, "lane": -1},
+        {"from": "client", "to": "gateway", "n": 2, "lane": 1},
+        {"from": "gateway", "to": "guard", "n": 3, "lane": -1},
+        {"from": "gateway", "to": "guard", "n": 4, "lane": 1},
+        {"from": "guard", "to": "engine", "n": 5},
+        {"from": "gateway", "to": "control", "n": 6, "dashed": true}
+      ],
+      "steps": [
+        "The client verifies the gateway's TDX quote and binds its TLS connection to it.",
+        "The client sends the request. It is plaintext only inside the gateway CVM.",
+        "The gateway verifies the model workload's quote and compose hash, and binds that connection too.",
+        "The gateway forwards the request.",
+        "The guard admits the request and passes it to the engine in the same CVM.",
+        "The gateway reports usage figures and routing metadata to the control plane. No prompt or response goes there."
+      ]
+    },
+    {
+      "id": "release",
+      "title": "A release",
+      "summary": "What is built, what is signed, and by whom, from source to an accepted release.",
+      "nodes": [
+        {"id": "source", "col": 0, "row": 0.5, "kind": "repo", "title": "Image repository", "lines": ["builds in CI", "at a release tag"]},
+        {"id": "image", "col": 1, "row": 0, "kind": "evidence", "title": "Image", "lines": ["named by digest"]},
+        {"id": "attestation", "col": 1, "row": 1, "kind": "evidence", "title": "Build attestation", "lines": ["signed by the CI run"]},
+        {"id": "models", "col": 2, "row": 0.5, "kind": "repo", "title": "Release workflow", "lines": ["confidential-models"], "repo": "Phala-Network/confidential-models"},
+        {"id": "release", "col": 3, "row": 0.5, "kind": "evidence", "title": "Signed release", "lines": ["one compose hash", "per CVM"]},
+        {"id": "accepted", "col": 4, "row": 0.5, "kind": "evidence", "title": "Accepted list", "lines": ["signed, versioned"]}
+      ],
+      "boxes": [],
+      "edges": [
+        {"from": "source", "to": "image", "n": 1},
+        {"from": "source", "to": "attestation", "n": 2},
+        {"from": "image", "to": "models", "n": 3},
+        {"from": "attestation", "to": "models", "n": 4},
+        {"from": "models", "to": "release", "n": 5},
+        {"from": "release", "to": "accepted", "n": 6}
+      ],
+      "steps": [
+        "Each image Phala or dstack builds is built by CI at a release tag and pushed to the registry.",
+        "The same CI run signs a build attestation for the image's digest.",
+        "A workload's compose template pins every image by digest and the model weights by revision.",
+        "Before publishing, the release workflow verifies the build attestation of every image that should have one.",
+        "It renders the compose of each CVM at the tag, records the SHA-256 of each (the compose hash), and signs the files.",
+        "A pull request adds the release to the workload's accepted list, which is signed on the main branch. Removing it revokes the release."
+      ]
+    },
+    {
+      "id": "check",
+      "title": "A check",
+      "summary": "How a running CVM is tied back to an accepted release, and where anyone can look.",
+      "nodes": [
+        {"id": "accepted", "col": 0, "row": 0, "kind": "evidence", "title": "Accepted release", "lines": ["confidential-models"], "repo": "Phala-Network/confidential-models"},
+        {"id": "deploy", "col": 1, "row": 0, "kind": "private", "title": "Deployment", "lines": ["by Phala, not trusted"]},
+        {"id": "cvm", "col": 2, "row": 0, "kind": "step", "title": "Runs one compose", "lines": ["measured into its quote"]},
+        {"id": "gateway", "col": 3, "row": 0, "kind": "repo", "title": "Gateway", "lines": ["private-ai-gateway"], "repo": "Dstack-TEE/private-ai-gateway"},
+        {"id": "sessions", "col": 4, "row": 0, "kind": "evidence", "title": "Verified sessions", "lines": ["/v1/aci/sessions"]},
+        {"id": "anyone", "col": 2, "row": 1, "kind": "party", "title": "Anyone", "lines": ["you, your agent, this site"]}
+      ],
+      "boxes": [
+        {"title": "Model workload CVM", "nodes": ["cvm"]},
+        {"title": "Gateway CVM", "nodes": ["gateway"]}
+      ],
+      "edges": [
+        {"from": "accepted", "to": "deploy", "n": 1},
+        {"from": "deploy", "to": "cvm", "n": 1},
+        {"from": "cvm", "to": "gateway", "n": 2},
+        {"from": "gateway", "to": "sessions", "n": 3},
+        {"from": "anyone", "to": "sessions", "n": 4, "dashed": true, "elbow": true},
+        {"from": "anyone", "to": "accepted", "n": 5, "dashed": true, "elbow": true}
+      ],
+      "steps": [
+        "Phala deploys an accepted release to the CVM. The deployment is not trusted: a wrong one shows up in the next step.",
+        "dstack measures the compose the CVM runs into its TDX quote. The gateway verifies that quote before it forwards any request.",
+        "The gateway publishes what it verified, with each CVM's compose hash.",
+        "Anyone can read that list.",
+        "Anyone can verify the release's signatures and recompute its compose hashes from source. Equal hashes mean the CVM runs the accepted release."
+      ]
+    }
+  ]
+}

@@ -1,0 +1,77 @@
+# Hourly: compare what the gateway has verified with what confidential-models accepts, and keep one issue open
+# while they disagree. Needs no secret: both repositories are public.
+name: Live comparison
+
+on:
+  schedule:
+    - cron: '23 * * * *'
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: live
+  cancel-in-progress: false
+
+jobs:
+  compare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      attestations: read
+    outputs:
+      result: ${{ steps.compare.outcome }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          repository: Phala-Network/confidential-models
+          path: confidential-models
+          fetch-depth: 0
+          persist-credentials: false
+      - id: compare
+        env:
+          GH_TOKEN: ${{ github.token }}  # only to read confidential-models' public attestations
+        run: python3 tools/live.py --models confidential-models --out live.json
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: live
+          path: live.json
+          if-no-files-found: ignore
+
+  reconcile-issue:
+    needs: compare
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    steps:
+      - uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8
+        env:
+          RESULT: ${{ needs.compare.result }}
+        with:
+          script: |
+            const repo = context.repo;
+            const label = 'live-mismatch';
+            const title = 'A running CVM does not match an accepted release';
+            const issues = await github.paginate(github.rest.issues.listForRepo, {...repo, labels: label, state: 'open', per_page: 100});
+            const issue = issues.find(item => !item.pull_request && item.title === title);
+            if (process.env.RESULT === 'success') {
+              if (issue) await github.rest.issues.update({...repo, issue_number: issue.number, state: 'closed'});
+              return;
+            }
+            try {
+              await github.rest.issues.getLabel({...repo, name: label});
+            } catch (error) {
+              if (error.status !== 404) throw error;
+              await github.rest.issues.createLabel({...repo, name: label, color: 'B60205'});
+            }
+            const run = `${context.serverUrl}/${repo.owner}/${repo.repo}/actions/runs/${context.runId}`;
+            const body = `The live comparison failed. [Workflow run](${run})`;
+            if (issue) await github.rest.issues.update({...repo, issue_number: issue.number, body});
+            else await github.rest.issues.create({...repo, title, body, labels: [label]});
