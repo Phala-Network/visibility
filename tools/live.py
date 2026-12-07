@@ -55,7 +55,8 @@ def git(models, *args, binary=False):
 def rendered_at(models, ref, workload):
     """{app ID: compose hash} of a workload at a ref, computed by that ref's own renderer in a clean export."""
     with tempfile.TemporaryDirectory() as tmp:
-        archive = git(models, "archive", ref, "tools/render.py", f"workloads/{workload}", "pre-launch", binary=True)
+        # The whole tools/ directory: the renderer reads its data files (kms.json) next to it.
+        archive = git(models, "archive", ref, "tools", f"workloads/{workload}", "pre-launch", binary=True)
         with tarfile.open(fileobj=io.BytesIO(archive)) as tar:
             tar.extractall(tmp, filter="data")
         spec = importlib.util.spec_from_file_location(f"render_at_{abs(hash((ref, workload)))}", Path(tmp) / "tools" / "render.py")
