@@ -139,7 +139,7 @@ The images Phala builds (sglang, phala-inference-guard, pig-tail, cvm-log-collec
 
 ## `workload/weights-revision`
 
-For an observed app, the compose hash in its attestation names the signed release whose compose it runs. For a release whose measurements.json lists `weights`, that compose holds each weight set's file manifest, and the serving container's entrypoint checks, on every start and before the engine runs, that the model directory holds exactly the listed files with the listed SHA-256. A release without `weights` pins a Hugging Face revision and is held only to the file checks its own compose makes.
+Take an observed app whose attested compose hash matches a signed release. If that release's measurements.json lists `weights`, its compose holds each weight set's file manifest, and the serving container's entrypoint checks, on every start and before the engine runs, that the model directory holds exactly the listed files with the listed SHA-256. If it does not, the release pins a Hugging Face revision and is held only to the file checks its own compose makes.
 
 **Level:** `source`. True of public source that a cryptographic claim pins. Check by reading it.
 
@@ -150,7 +150,7 @@ For an observed app, the compose hash in its attestation names the signed releas
 
 **Check**
 
-1. Match each app's attested compose hash to a release that gives that app this hash; what the release states holds for that app only.
+1. Match each app's attested compose hash to the releases that give that app this hash; what a release states holds only for the apps whose hash matches it.
 2. Read the services that download and check weights and the serving container's entrypoint in that release's compose.
 3. For a release with `weights`: the manifest asset's SHA-256 equals `manifest_sha256`, and the asset equals the manifest embedded in each app's compose.
 4. Rebuild each manifest: every line's SHA-256 equals the file at that path in the Hugging Face repository at that revision (the Hugging Face API lists a large file's SHA-256 as its LFS oid).

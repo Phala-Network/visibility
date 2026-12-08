@@ -210,23 +210,23 @@ def task_markdown(chain, gateway):
              f"{MODELS_URL}/.github/workflows/accepted-releases.yml@refs/heads/main --deny-self-hosted-runners`."]
     if shown:
         if chain["common"]:
-            seen = f"every app ran `{chain['common']['release']}`"
+            seen = f"the compose hash of every app matches `{chain['common']['release']}`"
         elif shown[0]["apps"]:
-            seen = "; ".join(f"`{item['release']['release']}` ran on app " + ", ".join(f"`{short_id(a)}`" for a in item["apps"])
-                             for item in shown)
+            seen = "; ".join("the compose hash of app " + ", ".join(f"`{short_id(a)}`" for a in item["apps"])
+                             + f" matches `{item['release']['release']}`" for item in shown)
             missing = [a["app_id"] for a in chain["apps"] if not a["releases"]]
             if missing:
-                seen += "; no accepted release was seen on app " + ", ".join(f"`{short_id(a)}`" for a in missing)
+                seen += "; no accepted release matched app " + ", ".join(f"`{short_id(a)}`" for a in missing)
         else:
-            seen = f"no CVM was seen running an accepted release; the latest is `{shown[0]['release']['release']}`"
+            seen = f"which release the CVMs run is unknown; the latest accepted is `{shown[0]['release']['release']}`"
         lines += [f"4. For each release in that list (when this was written, {seen}), download its assets with "
                   f"`gh release download TAG -R {repository}` and verify `measurements.json`: `gh attestation verify "
                   f"measurements.json -R {repository} --cert-identity {MODELS_URL}/.github/workflows/release-publish.yml@refs/tags/TAG "
                   "--deny-self-hosted-runners`.",
                   f"5. Recompute the compose hashes from source: check out the tag and run `python3 tools/render.py hash {name}`. Each "
                   "must equal that app's `compose_hash` in `measurements.json`, and the SHA-256 of the release asset `app-compose.<app_id>.json` (`sha256sum`, or `shasum -a 256` on macOS).",
-                  "6. For each app, compare every hash from step 2 with the hashes the releases give that app. An equal hash means that "
-                  "session's CVM runs that release; what a release states holds only for the apps that run it.",
+                  "6. For each app, compare every hash from step 2 with the hashes the releases give that app. An equal hash means the "
+                  "session's compose hash matches that release; what a release states holds only for the apps whose hash matches it.",
                   "7. For every image in `measurements.json` that has a `provenance`, verify its build: `gh attestation verify "
                   "oci://REPOSITORY@DIGEST -R PROVENANCE_REPOSITORY --deny-self-hosted-runners`, with the three values from that image's entry. An image without one is pinned "
                   "by digest only; report it as such."]
@@ -757,8 +757,9 @@ def chain_html(chain, gateway, base):
     state = "ok" if chain["verdict"] == "match" else "bad" if chain["verdict"] == "differs" else "part"
     note = "" if chain["verdict"] in ("match", "unobserved") else (
         " Until a CVM is redeployed from an accepted release, the steps below describe what it should run, not what it runs.")
-    if shown and not shown[0]["apps"] and chain["verdict"] != "unobserved":
-        note += f" They show the latest accepted release, {code(shown[0]['release']['release'])}, as declared."
+    if shown and not shown[0]["apps"]:
+        note += (f" Which release the CVMs run is unknown; the steps below show the latest accepted release, "
+                 f"{code(shown[0]['release']['release'])}, as declared.")
     elif shown and not chain["common"]:
         note += " The apps do not all run one release, so each release below holds only for the apps listed with it."
     steps.append((state, "Each app's CVM runs the compose of the accepted release",
@@ -774,7 +775,7 @@ def chain_html(chain, gateway, base):
             title, whose = "The release is signed and on the accepted list", ""
         else:
             title = f"Release {release['release']} is signed and on the accepted list"
-            whose = "Run by app " + ", ".join(short(a) for a in item["apps"]) + ". "
+            whose = "The compose hash of app " + ", ".join(short(a) for a in item["apps"]) + " matches this release. "
         steps.append(("ok", title,
                       f'{whose}<a href="{html.escape(release["url"])}">{code(release["release"])}</a>, built from commit '
                       f'{code(release["source_commit"][:12])}. Accepted list sequence {chain["accepted_sequence"]}. '
