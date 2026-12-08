@@ -65,7 +65,7 @@ A release's files were produced by the release workflow at that tag, on a GitHub
 
 ## `workload/measured-settings`
 
-Each tracked CVM's measured settings have secure time on, logs not public, attestation data public, and no environment variable name that grants shell access; its pre-launch script is pinned by hash.
+Each tracked CVM's measured settings have secure time on, KMS enabled, logs not public, attestation data public, and no environment variable name that grants shell access; where it uses a pre-launch script, that script is pinned by hash.
 
 **Level:** `cryptographic`. Checkable from quotes, signatures and hashes.
 
@@ -134,8 +134,8 @@ The images Phala builds (sglang, phala-inference-guard, pig-tail, cvm-log-collec
 
 **Limits**
 
-- The image workflows build and attest in CI from the next release of each repository on. Images published before that were built and pushed by hand and carry no attestation.
-- No tracked workload uses one of these images yet. When one does, its release records the verified attestation and this claim is covered by workload/image-provenance.
+- The image workflows build and attest in CI at release tags. Tracked workloads that use these images carry verified build attestations in measurements.json and are covered by workload/image-provenance.
+- Older images published before the CI workflows were added were built and pushed by hand and carry no attestation.
 
 ## `workload/weights-revision`
 
@@ -158,19 +158,21 @@ A tracked CVM downloads model weights at the Hugging Face revision its measured 
 
 ## `workload/gpu-evidence`
 
-For a CVM with GPUs, the gateway accepted NVIDIA attestation evidence for them, bound to the same nonce as the CPU quote.
+For a CVM with GPUs, the gateway verified dstack's boot-time GPU attestation in RTMR3 (bound to the CPU TDX quote) covering every attested GPU in confidential-computing or Protected PCIe mode with secure boot on and debug disabled; for a CPU-only CVM, it rejected any GPU evidence.
 
 **Level:** `cryptographic`. Checkable from quotes, signatures and hashes.
 
 **Evidence**
 
-- `claims.gpu_attested` and the `gpu_*` and `num_gpus` fields under `claims.extra` of the session at /v1/aci/sessions
+- `claims.gpu_attested` and `claims.extra.gpu_boot_attestation`, `claims.extra.num_gpus`, and the supplemental runtime NRAS fields (`gpu_verified`, `gpu_arch`) of the session at /v1/aci/sessions
+- https://github.com/Dstack-TEE/private-ai-gateway/blob/main/docs/providers/phala-direct/verification.md
 
 **Check**
 
-1. Read the session's claims.
+1. Verify gateway/measured-compose, then read `claims.gpu_attested`, `claims.extra.num_gpus` and `claims.extra.gpu_boot_attestation` in the session at /v1/aci/sessions.
 
 **Limits**
 
-- In the gateway's words, this does not authenticate GPU identity or bind the GPU to the serving CPU TEE.
-- A workload that runs on CPU only has `num_gpus` 0 and no GPU evidence; this claim does not apply to it.
+- Boot-time GPU attestation binds the GPUs to the serving CVM's quote, though it does not prove which individual GPU served a specific request.
+- Runtime NVIDIA NRAS evidence (`gpu_verified`) is recorded as a supplemental claim and is not bound to the serving CPU TEE.
+- A workload that runs on CPU only has `num_gpus` 0 and `gpu_boot_attestation` null; this claim does not apply to it.

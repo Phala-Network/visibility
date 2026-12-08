@@ -61,7 +61,7 @@
         "A workload's compose template pins every image by digest and the model weights by revision.",
         "Before publishing, the release workflow verifies the build attestation of every image that should have one.",
         "It renders the compose of each CVM at the tag, records the SHA-256 of each (the compose hash), and signs the files.",
-        "A pull request adds the release to the workload's accepted list, which is signed on the main branch. Removing it revokes the release."
+        "A pull request adds the release to `accepted-releases.json`, which is signed on the main branch. Removing it revokes the release."
       ]
     },
     {

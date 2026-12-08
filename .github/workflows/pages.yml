@@ -1,0 +1,86 @@
+# Build and publish the static visibility site to GitHub Pages.
+# Runs on pushes to main, after each Live comparison run, and on manual dispatch.
+name: Publish site
+
+on:
+  push:
+    branches: [main]
+  workflow_run:
+    workflows: [Live comparison]
+    types: [completed]
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      attestations: read
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 0 # site.py reads specification/ revision history
+          persist-credentials: false
+
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          repository: Phala-Network/confidential-models
+          path: confidential-models
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Run live comparison
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set +e
+          python3 tools/live.py --models confidential-models --out live.json
+          status=$?
+          set -e
+          # Exit 1 means a mismatch was observed: still publish the site so it is visible.
+          # Exit 2 means the check could not run or the accepted list signature failed.
+          if [ "$status" -gt 1 ]; then
+            exit "$status"
+          fi
+
+      - name: Collect repository releases and inventory
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 tools/repo_releases.py --out repo-releases.json
+
+      - name: Build static site
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >-
+          python3 tools/site.py
+          --out _site
+          --models confidential-models
+          --live live.json
+          --repo-releases repo-releases.json
+
+      - uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
+
+      - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+        with:
+          path: _site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

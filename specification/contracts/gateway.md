@@ -131,6 +131,6 @@ Every Phala-operated CVM the gateway forwards to runs a compose from an accepted
 
 **Limits**
 
-- The gateway does not enforce this itself today. It takes its list of upstreams, and any compose hash it should require of them, from a service outside the CVM, so that list is not in the gateway's quote.
-- The comparison finds a mismatch after the fact, within the hour, for CVMs the gateway currently has a session with. It does not prevent one.
+- Gateway-side enforcement (`accepted_releases` static config and `/v1/accepted-releases`) is implemented in Dstack-TEE/private-ai-gateway, but is not yet enabled on the production gateway while workloads finish migrating; until then the gateway still takes its upstream list from a service outside the CVM.
+- The hourly comparison finds a mismatch after the fact, within the hour, for CVMs the gateway currently has a session with. It does not prevent one.
 - Sessions of workloads not yet in confidential-models are reported as untracked, not checked.

@@ -44,16 +44,16 @@ The CVM's platform TCB was up to date when the gateway verified it, and the TD i
 
 ## `platform/kms`
 
-A tracked CVM gets its keys from Phala's dstack key management service, identified by the key in the measured `key_provider_id`. The service releases a CVM's keys only to that CVM's identity.
+A tracked CVM gets its keys from a dstack key management service identified in its measured app-compose (either an on-chain KMS on Base/Ethereum whose app contract governs allowed compose hashes, or Phala's off-chain KMS). The service releases a CVM's keys only to that CVM's identity.
 
 **Level:** `declared`. Not checkable from outside today. Phala's statement.
 
 **Evidence**
 
-- `kms` in measurements.json, when the workload's compose names a key provider
-- `claims.extra.kms_root_ca_public_key` of the session at /v1/aci/sessions
+- `key_provider_id` in the release's app-compose.<app_id>.json and `tools/kms.json` in confidential-models
+- `claims.extra.kms_root_ca_public_key` and `claims.extra.app_id` of the session at /v1/aci/sessions
 
 **Limits**
 
-- The service is operated by Phala and is not decentralised. How it is run is Phala's statement.
-- A workload whose compose names no key provider has null there; the key service is then identified only by what the gateway reports.
+- The KMS instances are operated by Phala and are not decentralised. How they are operated is Phala's statement.
+- Workloads on an on-chain KMS (`base`, `fast-eth`, `eth`) record allowed compose hashes in their on-chain app contract; workloads on the off-chain `phala` KMS rely on Phala's off-chain key service.

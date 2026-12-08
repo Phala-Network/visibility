@@ -125,8 +125,8 @@
         "Clone https://github.com/Phala-Network/confidential-models with its tags and this repository, then run `python3 tools/live.py --models PATH_TO_THE_CLONE`. It compares every Phala session's attested compose hash with the accepted releases and exits 1 when one differs."
       ],
       "limits": [
-        "The gateway does not enforce this itself today. It takes its list of upstreams, and any compose hash it should require of them, from a service outside the CVM, so that list is not in the gateway's quote.",
-        "The comparison finds a mismatch after the fact, within the hour, for CVMs the gateway currently has a session with. It does not prevent one.",
+        "Gateway-side enforcement (`accepted_releases` static config and `/v1/accepted-releases`) is implemented in Dstack-TEE/private-ai-gateway, but is not yet enabled on the production gateway while workloads finish migrating; until then the gateway still takes its upstream list from a service outside the CVM.",
+        "The hourly comparison finds a mismatch after the fact, within the hour, for CVMs the gateway currently has a session with. It does not prevent one.",
         "Sessions of workloads not yet in confidential-models are reported as untracked, not checked."
       ]
     },
@@ -182,7 +182,7 @@
     {
       "id": "workload/measured-settings",
       "level": "cryptographic",
-      "claim": "Each tracked CVM's measured settings have secure time on, logs not public, attestation data public, and no environment variable name that grants shell access; its pre-launch script is pinned by hash.",
+      "claim": "Each tracked CVM's measured settings have secure time on, KMS enabled, logs not public, attestation data public, and no environment variable name that grants shell access; where it uses a pre-launch script, that script is pinned by hash.",
       "evidence": [
         "app-compose.<app_id>.json of the release",
         "https://github.com/Phala-Network/confidential-models/blob/main/tools/policy.json"
@@ -235,8 +235,8 @@
       ],
       "check": [],
       "limits": [
-        "The image workflows build and attest in CI from the next release of each repository on. Images published before that were built and pushed by hand and carry no attestation.",
-        "No tracked workload uses one of these images yet. When one does, its release records the verified attestation and this claim is covered by workload/image-provenance."
+        "The image workflows build and attest in CI at release tags. Tracked workloads that use these images carry verified build attestations in measurements.json and are covered by workload/image-provenance.",
+        "Older images published before the CI workflows were added were built and pushed by hand and carry no attestation."
       ]
     },
     {
@@ -257,16 +257,18 @@
     {
       "id": "workload/gpu-evidence",
       "level": "cryptographic",
-      "claim": "For a CVM with GPUs, the gateway accepted NVIDIA attestation evidence for them, bound to the same nonce as the CPU quote.",
+      "claim": "For a CVM with GPUs, the gateway verified dstack's boot-time GPU attestation in RTMR3 (bound to the CPU TDX quote) covering every attested GPU in confidential-computing or Protected PCIe mode with secure boot on and debug disabled; for a CPU-only CVM, it rejected any GPU evidence.",
       "evidence": [
-        "`claims.gpu_attested` and the `gpu_*` and `num_gpus` fields under `claims.extra` of the session at /v1/aci/sessions"
+        "`claims.gpu_attested` and `claims.extra.gpu_boot_attestation`, `claims.extra.num_gpus`, and the supplemental runtime NRAS fields (`gpu_verified`, `gpu_arch`) of the session at /v1/aci/sessions",
+        "https://github.com/Dstack-TEE/private-ai-gateway/blob/main/docs/providers/phala-direct/verification.md"
       ],
       "check": [
-        "Read the session's claims."
+        "Verify gateway/measured-compose, then read `claims.gpu_attested`, `claims.extra.num_gpus` and `claims.extra.gpu_boot_attestation` in the session at /v1/aci/sessions."
       ],
       "limits": [
-        "In the gateway's words, this does not authenticate GPU identity or bind the GPU to the serving CPU TEE.",
-        "A workload that runs on CPU only has `num_gpus` 0 and no GPU evidence; this claim does not apply to it."
+        "Boot-time GPU attestation binds the GPUs to the serving CVM's quote, though it does not prove which individual GPU served a specific request.",
+        "Runtime NVIDIA NRAS evidence (`gpu_verified`) is recorded as a supplemental claim and is not bound to the serving CPU TEE.",
+        "A workload that runs on CPU only has `num_gpus` 0 and `gpu_boot_attestation` null; this claim does not apply to it."
       ]
     },
     {
@@ -302,15 +304,15 @@
     {
       "id": "platform/kms",
       "level": "declared",
-      "claim": "A tracked CVM gets its keys from Phala's dstack key management service, identified by the key in the measured `key_provider_id`. The service releases a CVM's keys only to that CVM's identity.",
+      "claim": "A tracked CVM gets its keys from a dstack key management service identified in its measured app-compose (either an on-chain KMS on Base/Ethereum whose app contract governs allowed compose hashes, or Phala's off-chain KMS). The service releases a CVM's keys only to that CVM's identity.",
       "evidence": [
-        "`kms` in measurements.json, when the workload's compose names a key provider",
-        "`claims.extra.kms_root_ca_public_key` of the session at /v1/aci/sessions"
+        "`key_provider_id` in the release's app-compose.<app_id>.json and `tools/kms.json` in confidential-models",
+        "`claims.extra.kms_root_ca_public_key` and `claims.extra.app_id` of the session at /v1/aci/sessions"
       ],
       "check": [],
       "limits": [
-        "The service is operated by Phala and is not decentralised. How it is run is Phala's statement.",
-        "A workload whose compose names no key provider has null there; the key service is then identified only by what the gateway reports."
+        "The KMS instances are operated by Phala and are not decentralised. How they are operated is Phala's statement.",
+        "Workloads on an on-chain KMS (`base`, `fast-eth`, `eth`) record allowed compose hashes in their on-chain app contract; workloads on the off-chain `phala` KMS rely on Phala's off-chain key service."
       ]
     },
     {

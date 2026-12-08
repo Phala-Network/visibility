@@ -207,6 +207,16 @@ class Chains(unittest.TestCase):
                        "release-publish.yml@refs/tags/demo/2026-12-01", "tools/render.py hash demo", "nothing below is evidence"):
             self.assertIn(needed, task)
 
+    def test_multi_domain_app_checks_all_domains_and_lists_them_in_task(self):
+        doc = json.loads(json.dumps(DOCUMENT))
+        doc["workloads"]["demo"]["apps"] = [{"app_id": ONE, "kms": "phala", "domains": ["demo.example.com", "alt.example.com"]}]
+        live = json.loads(json.dumps(LIVE))
+        live["sessions"].append({"endpoint": "alt.example.com", "model": "demo/alt", "status": "unknown", "release": None, "compose_hash": "9" * 64})
+        (chain,) = site.chains(doc, live)
+        self.assertEqual(chain["verdict"], "differs")
+        self.assertEqual(chain["apps"][0]["running"], "9" * 64)
+        self.assertIn("alt.example.com", site.task_markdown(chain, "https://gateway.example.com"))
+
     def test_the_markdown_copy_puts_the_state_and_the_checks_before_the_specification(self):
         markdown = site.page_markdown(site.working_files(), None, DOCUMENT, self.live())
         self.assertLess(markdown.index("## Live comparison"), markdown.index("## Checks, one per tracked workload"))
