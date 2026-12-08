@@ -139,22 +139,26 @@ The images Phala builds (sglang, phala-inference-guard, pig-tail, cvm-log-collec
 
 ## `workload/weights-revision`
 
-A tracked CVM downloads model weights at the Hugging Face revision its measured compose names, and where the compose lists file hashes, refuses to start if a file differs.
+A tracked CVM downloads model weights at the Hugging Face revision its measured compose names. For a release whose measurements.json lists `weights`, the measured compose also holds each weight set's file manifest, and the serving container's entrypoint checks, on every start and before the engine runs, that the model directory holds exactly the listed files with the listed SHA-256. A release without `weights` is held only to the file checks its own compose makes.
 
 **Level:** `source`. True of public source that a cryptographic claim pins. Check by reading it.
 
 **Evidence**
 
-- docker-compose.<app_id>.yaml of the release: the download commands and the hash check
-- `model_revisions` in measurements.json
+- docker-compose.<app_id>.yaml of the release: the download and check services and the serving container's entrypoint
+- `weights` in measurements.json (repository, revision, manifest asset, manifest_sha256) and the manifest asset; releases from before list `model_revisions` instead
 
 **Check**
 
-1. Read the download services and the serving container's entrypoint in the compose.
+1. Read the download and check services and the serving container's entrypoint in the compose.
+2. For a release with `weights`: the manifest asset's SHA-256 equals `manifest_sha256`, and the asset equals the manifest embedded in each app's compose.
+3. Rebuild each manifest: every line's SHA-256 equals the file at that path in the Hugging Face repository at that revision (the Hugging Face API lists a large file's SHA-256 as its LFS oid).
 
 **Limits**
 
-- The platform does not hash-verify weights. Integrity of a revision rests on Hugging Face unless the compose checks file hashes itself.
+- The content of a revision is as Hugging Face holds it.
+- A privileged container is not bound by the read-only mount of the model directory.
+- What an earlier release of the same app left on its persistent disk is trusted.
 
 ## `workload/gpu-evidence`
 
