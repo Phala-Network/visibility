@@ -4,7 +4,7 @@
   "flows": [
     {
       "id": "request",
-      "title": "A request",
+      "title": "Inference request",
       "summary": "The path one inference request takes, and who verifies whom.",
       "nodes": [
         {"id": "client", "col": 0, "row": 0, "kind": "party", "title": "Client", "lines": ["your SDK or agent"]},
@@ -36,7 +36,7 @@
     },
     {
       "id": "release",
-      "title": "A release",
+      "title": "Model release",
       "summary": "What is built, what is signed, and by whom, from source to an accepted release.",
       "nodes": [
         {"id": "source", "col": 0, "row": 0.5, "kind": "repo", "title": "Image repository", "lines": ["builds in CI", "at a release tag"]},
@@ -66,7 +66,7 @@
     },
     {
       "id": "check",
-      "title": "A check",
+      "title": "Verification",
       "summary": "How a running CVM is tied back to an accepted release, and where anyone can look.",
       "nodes": [
         {"id": "accepted", "col": 0, "row": 0, "kind": "evidence", "title": "Accepted release", "lines": ["confidential-models"], "repo": "Phala-Network/confidential-models"},
