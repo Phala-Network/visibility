@@ -406,10 +406,11 @@ CSS = """
 @media(prefers-color-scheme:dark){:root:not([data-theme=light]){--bg:#090b09;--fg:#f2f4ed;--muted:#979d92;--line:#232922;--card:#101410;--band:#151a15;--ok:#c5ff2e;--bad:#ff7b72;--warn:#f0c24b;--info:#94b0ff;--shadow:0 1px 2px rgba(0,0,0,.35),0 8px 24px rgba(0,0,0,.28)}}
 :root[data-theme=dark]{--bg:#090b09;--fg:#f2f4ed;--muted:#979d92;--line:#232922;--card:#101410;--band:#151a15;--ok:#c5ff2e;--bad:#ff7b72;--warn:#f0c24b;--info:#94b0ff;--shadow:0 1px 2px rgba(0,0,0,.35),0 8px 24px rgba(0,0,0,.28)}
 *{box-sizing:border-box}html{scroll-behavior:smooth}
-body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.6 var(--sans);-webkit-font-smoothing:antialiased}
+body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.6 var(--sans);-webkit-font-smoothing:antialiased;overflow-x:clip}
 h1,h2,h3,h4{font-family:var(--sans);font-weight:600;letter-spacing:-.02em}
 a{color:var(--info);text-underline-offset:2px}a:hover{text-decoration-thickness:2px}
 code{font:12.5px/1.45 var(--mono);overflow-wrap:anywhere;background:color-mix(in srgb,var(--fg) 6%,transparent);padding:1px 5px;border-radius:4px}
+code.hash{white-space:nowrap;overflow-wrap:normal}
 pre code{background:none;padding:0;border-radius:0}p{margin:8px 0}
 .bar{position:sticky;top:0;z-index:20;display:flex;align-items:center;justify-content:space-between;gap:16px;padding:12px 28px;background:color-mix(in srgb,var(--card) 86%,transparent);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);border-bottom:1px solid var(--line)}
 .brand{display:flex;align-items:center;gap:12px;color:var(--fg);text-decoration:none;font-weight:600}.brand svg{display:block}.brand span{color:var(--muted);font-size:13.5px;font-weight:500;padding-left:12px;border-left:1px solid var(--line)}
@@ -464,7 +465,12 @@ button.primary:hover{filter:brightness(.94);background:var(--lime);border-color:
 .row h3{font-size:15px;margin:0}.row p{margin:0;color:var(--muted);font-size:14px;line-height:1.5}
 .row .counts{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}.row .arrow{color:var(--muted);font-size:16px;transition:transform .15s,color .15s}
 a.row:hover .arrow{transform:translateX(3px);color:var(--fg)}
-@media(max-width:700px){.row{grid-template-columns:1fr auto}}
+@media(max-width:700px){
+.bar{padding:10px 14px;gap:8px}.brand span{display:none}.bar-right button{padding:5px 9px;font-size:12.5px}.bar-right a button{max-width:170px;overflow:hidden;text-overflow:ellipsis}
+main{padding:24px 16px 64px}.agent{padding:16px}
+.row{grid-template-columns:1fr auto;gap:6px 12px;padding:14px 16px}.row h3{grid-column:1;grid-row:1}.row .arrow{grid-column:2;grid-row:1}.row p{grid-column:1/-1;grid-row:2}
+.changes li{grid-template-columns:1fr;gap:2px}.repo .rel{white-space:normal;overflow-wrap:anywhere}
+}
 .level,.status,.badge{display:inline-block;font-size:12px;font-weight:500;border:1px solid color-mix(in srgb,currentColor 38%,transparent);background:color-mix(in srgb,currentColor 10%,transparent);border-radius:999px;padding:2px 10px;white-space:nowrap;line-height:1.35}
 .cryptographic,.accepted{color:var(--ok)}.source{color:var(--info)}.declared,.untracked{color:var(--warn)}.not-accepted,.unknown{color:var(--bad)}.absent{color:var(--muted)}
 .ref{margin:56px 0 0;padding-top:24px;border-top:1px solid var(--line);scroll-margin-top:76px}.ref>h2{font-size:20px;margin:0}.ref>p{color:var(--muted);font-size:14px;margin:4px 0 0}
@@ -494,7 +500,8 @@ a.row:hover .arrow{transform:translateX(3px);color:var(--fg)}
 .group>header{background:var(--band);padding:10px 16px;display:flex;justify-content:space-between;gap:10px;align-items:baseline;border-bottom:1px solid var(--line)}.group>header h3{font-size:14.5px;margin:0}
 .group>header span{font-size:12.5px;color:var(--muted)}.repo{display:block;padding:12px 16px;border-top:1px solid var(--line);text-decoration:none;color:inherit;transition:background .12s}
 .repo:first-of-type{border-top:0}a.repo:hover{background:color-mix(in srgb,var(--band) 75%,transparent)}.repo .top{display:flex;flex-wrap:wrap;justify-content:space-between;gap:2px 12px;align-items:baseline}
-.repo .name{font-weight:600;font-size:14px;overflow-wrap:anywhere}.repo .rel{font-size:12px;color:var(--muted);white-space:nowrap;font-family:var(--mono)}.repo .desc{font-size:13px;color:var(--muted);margin:3px 0 0;line-height:1.45}
+.repo .name{font-weight:600;font-size:14px;overflow-wrap:break-word}.repo .rel{font-size:12px;color:var(--muted);white-space:nowrap;font-family:var(--mono)}.repo .desc{font-size:13px;color:var(--muted);margin:3px 0 0;line-height:1.45}
+#inventory{border-top:1px solid var(--line)}#inventory details{margin:8px 0}
 .legend{list-style:none;padding:0;font-size:13px;color:var(--muted);margin:10px 0;display:flex;flex-direction:column;gap:5px}.legend .status,.legend .level{margin-right:6px}
 .scroll{overflow-x:auto}table{border-collapse:collapse;width:100%;font-size:13.5px}th,td{text-align:left;padding:8px 10px;border-bottom:1px solid var(--line);vertical-align:top}
 th{font-size:11.5px;font-weight:600;letter-spacing:.05em;text-transform:uppercase;color:var(--muted)}.note{color:var(--muted);font-size:13.5px}
@@ -509,7 +516,7 @@ dialog h4{font-size:11.5px;letter-spacing:.06em;text-transform:uppercase;color:v
 .workload{border:1px solid var(--line);border-radius:8px;padding:14px 18px;margin:12px 0}.workload header{display:flex;flex-wrap:wrap;gap:10px;justify-content:space-between}
 .changes{list-style:none;padding:0;margin:0}.changes li{display:grid;grid-template-columns:120px 1fr;gap:4px 16px;padding:11px 0;border-top:1px solid var(--line);margin:0}
 .changes li:first-child{border-top:0}.changes .when{color:var(--muted);font-size:13px;font-variant-numeric:tabular-nums}.changes .meta{color:var(--muted);font-size:13px}
-.rels{list-style:none;padding:0;margin:0}.rels li{display:flex;gap:16px;align-items:baseline;padding:10px 20px;border-top:1px solid var(--line);margin:0}.rels li:first-child{border-top:0}
+.rels{list-style:none;padding:0;margin:0}.rels li{display:flex;flex-wrap:wrap;gap:6px 14px;align-items:baseline;padding:10px 20px;border-top:1px solid var(--line);margin:0}.rels li:first-child{border-top:0}
 .rels .tag{font-weight:600;min-width:150px}.rels .when{margin-left:auto;color:var(--muted);font-size:13px}
 .back{display:inline-block;margin:0 0 16px;text-decoration:none;font-size:14px;font-weight:500}
 footer{margin-top:48px;padding-top:20px;border-top:1px solid var(--line);color:var(--muted);font-size:13px;line-height:1.6}
@@ -686,7 +693,7 @@ def chain_html(chain, gateway, base):
     release = chain["release"]
     key = chain["workload"]
     code = lambda value: f"<code>{html.escape(value)}</code>"  # noqa: E731
-    short = lambda value: f'<code title="{html.escape(value)}">{html.escape(value[:12])}</code>' if value else "none"  # noqa: E731
+    short = lambda value: f'<code class="hash" title="{html.escape(value)}">{html.escape(value[:12])}</code>' if value else "none"  # noqa: E731
     good = sum(app["verdict"] == "match" for app in chain["apps"])
     steps = []
 
@@ -723,11 +730,11 @@ def chain_html(chain, gateway, base):
             attested += bool(built)
             source = (f'built by {code(built["repository"])} at {code(built["ref"].removeprefix("refs/tags/"))}, attested' if built
                       else "third party: pinned by digest only")
-            rows.append(f"<tr><td>{code(image['repository'] + ':' + image['tag'])}</td><td>{code(image['digest'][7:19])}</td><td>{source}</td></tr>")
+            rows.append(f'<tr><td>{code(image["repository"] + ":" + image["tag"])}</td><td><code class="hash" title="{html.escape(image["digest"])}">{html.escape(image["digest"][7:19])}</code></td><td>{source}</td></tr>')
         total = len(release["images"])
         steps.append(("ok" if attested == total else "part", "Its images are pinned by digest",
                       f"{attested} of {total} also carry a verified build attestation, which names the source they were built from. "
-                      f'The rest are third-party images.<div class="scroll"><table><tbody>{"".join(rows)}</tbody></table></div>',
+                      f'The rest are third-party images.<div class="scroll"><table><thead><tr><th>Image</th><th>Digest</th><th>Provenance</th></tr></thead><tbody>{"".join(rows)}</tbody></table></div>',
                       "<code>gh attestation verify oci://IMAGE@DIGEST -R SOURCE_REPOSITORY</code>"))
         revs = release.get("model_revisions") or []
         weights = ("Weights at revision " + ", ".join(code(revision[:12]) for revision in revs) + "; ") if revs else ""
@@ -808,7 +815,7 @@ def page(files, revision, revisions, base="", release_document=None, live_result
                           for level in spec.LEVELS if any(c["level"] == level for c in mine))
         legend = "".join(f'<li><span class="level {level}">{level}</span> {html.escape(LEVEL_HEADING[level])}</li>' for level in spec.LEVELS)
         sheets.append(sheet(f"contract-{subject}", info["title"],
-                            f'<h2>{html.escape(info["title"])}</h2><p>{rich(info["intro"])}</p><ul class="legend">{legend}</ul>'
+                            f'<p>{rich(info["intro"])}</p><ul class="legend">{legend}</ul>'
                             + "".join(claim_html(c) for c in mine)))
         subjects.append(f'<a class="row" href="#contract-{subject}"><h3>{html.escape(info["title"])}</h3>'
                         f'<p>{rich_plain(first_sentence(info["intro"]))}<span class="counts">{counts}</span></p><span class="arrow" aria-hidden="true">&rarr;</span></a>')
