@@ -207,6 +207,70 @@ class Chains(unittest.TestCase):
                        "release-publish.yml@refs/tags/demo/2026-12-01", "tools/render.py hash demo", "nothing below is evidence"):
             self.assertIn(needed, task)
 
+    def two_releases(self):
+        """Release A (bare revisions) runs on the one app; release B (with weights) is accepted after it."""
+        doc = json.loads(json.dumps(DOCUMENT))
+        workload = doc["workloads"]["demo"]
+        workload["apps"] = workload["apps"][:1]
+        newer = json.loads(json.dumps(RELEASE))
+        newer.update(release="demo/2026-12-02", url="https://example.com/releases/tag/demo/2026-12-02",
+                     apps=[{"app_id": ONE, "compose_hash": "5" * 64}])
+        del newer["model_revisions"]
+        newer["weights"] = {"minilm": {"repository": "org/model", "revision": "6" * 40,
+                                       "manifest": "weights.minilm.sha256", "manifest_sha256": "7" * 64}}
+        workload["accepted"].append(newer)
+        return doc
+
+    def test_the_evidence_is_the_release_the_cvm_runs_not_the_newest_accepted(self):
+        (chain,) = site.chains(self.two_releases(), LIVE)  # the app runs "a" * 64, release A's hash
+        self.assertEqual(chain["release"]["release"], "demo/2026-12-02")
+        self.assertEqual((chain["evidence"]["release"], chain["observed"]), ("demo/2026-12-01", True))
+        row = site.chain_html(chain, "https://gateway.example.com", "")
+        self.assertIn("d" * 12, row)  # A's revision
+        self.assertNotIn("7" * 12, row)  # not B's manifest
+        task = site.task_markdown(chain, "https://gateway.example.com")
+        self.assertIn("the release the CVMs ran: `demo/2026-12-01`", task)
+        self.assertIn("bare `model_revisions`", task)
+
+    def test_a_release_with_weights_shows_its_manifests_and_the_task_rebuilds_them(self):
+        doc = self.two_releases()
+        live = json.loads(json.dumps(LIVE))
+        live["sessions"][0]["compose_hash"] = "5" * 64
+        (chain,) = site.chains(doc, live)
+        self.assertEqual((chain["evidence"]["release"], chain["observed"]), ("demo/2026-12-02", True))
+        row = site.chain_html(chain, "https://gateway.example.com", "")
+        self.assertIn("checked file by file", row)
+        self.assertIn("org/model", row)
+        self.assertIn("https://example.com/releases/download/demo/2026-12-02/weights.minilm.sha256", row)
+        task = site.task_markdown(chain, "https://gateway.example.com")
+        self.assertIn("manifest_sha256", task)
+        self.assertIn("https://huggingface.co/REPOSITORY/resolve/REVISION/PATH", task)
+
+    def test_with_no_cvm_seen_the_evidence_is_the_latest_release_as_declared(self):
+        (chain,) = site.chains(self.two_releases(), {"sessions": [], "observed_at": "t", "gateway": "g"})
+        self.assertEqual((chain["evidence"]["release"], chain["observed"]), ("demo/2026-12-02", False))
+        self.assertIn("as declared", site.chain_html(chain, "https://gateway.example.com", ""))
+        self.assertIn("no CVM was seen running an accepted release", site.task_markdown(chain, "https://gateway.example.com"))
+
+    def test_releases_carry_weights_or_the_revisions_of_releases_from_before(self):
+        models = Path(tempfile.mkdtemp())
+        (models / "workloads" / "demo").mkdir(parents=True)
+        (models / "workloads" / "demo" / "workload.json").write_text(json.dumps(
+            {"models": ["demo/m"], "apps": [{"app_id": ONE, "kms": "base", "domains": ["demo.example.com"]}]}))
+        loaded = {"demo": {"accepted": ["demo/a", "demo/b"], "accepted_sequence": 1, "enforce": False,
+                           "releases": {"demo/a": {ONE: "a" * 64}, "demo/b": {ONE: "b" * 64}}}}
+        base = {"source_commit": "c" * 40, "os": {"name": "x"}, "images": []}
+        measured = {"demo/a": dict(base, model_revisions=["d" * 40]), "demo/b": dict(base, weights={"w": {"repository": "r"}})}
+        original = site.live.load_models
+        site.live.load_models = lambda _: loaded
+        try:
+            document = site.releases(models, measurements=measured.get)
+        finally:
+            site.live.load_models = original
+        a, b = document["workloads"]["demo"]["accepted"]
+        self.assertEqual((a.get("model_revisions"), "weights" in a), (["d" * 40], False))
+        self.assertEqual((b.get("weights"), "model_revisions" in b), ({"w": {"repository": "r"}}, False))
+
     def test_multi_domain_app_checks_all_domains_and_lists_them_in_task(self):
         doc = json.loads(json.dumps(DOCUMENT))
         doc["workloads"]["demo"]["apps"] = [{"app_id": ONE, "kms": "phala", "domains": ["demo.example.com", "alt.example.com"]}]

@@ -13,7 +13,8 @@ what it verified at `/v1/aci/sessions`.
 
 **A quote identifies a compose, not a promise.** dstack measures one document per CVM, the app-compose: the
 Docker Compose file plus a few settings. Its SHA-256 is the *compose hash*, and it is in the quote. Everything
-a CVM runs is named in that document, images by digest and model weights by revision.
+a CVM runs is named in that document: images by digest, model weights by revision and, where the release lists
+them, by a manifest of each file's SHA-256.
 
 **The unit of trust is a release.** A compose hash means something only if you can find the source that
 produces it. A release of [confidential-models](https://github.com/Phala-Network/confidential-models) is a tag

@@ -111,10 +111,14 @@ def releases(models, measurements=signed_measurements):
         accepted = []
         for tag in workload["accepted"]:
             measured = measurements(tag)
-            accepted.append({"release": tag, "url": f"{MODELS_URL}/releases/tag/{tag}",
-                             "apps": [{"app_id": app_id, "compose_hash": digest} for app_id, digest in sorted(workload["releases"][tag].items())],
-                             "source_commit": measured["source_commit"], "os": measured["os"], "images": measured["images"],
-                             "model_revisions": measured["model_revisions"]})
+            entry = {"release": tag, "url": f"{MODELS_URL}/releases/tag/{tag}",
+                     "apps": [{"app_id": app_id, "compose_hash": digest} for app_id, digest in sorted(workload["releases"][tag].items())],
+                     "source_commit": measured["source_commit"], "os": measured["os"], "images": measured["images"]}
+            # A release that declares its weights lists them with their manifests; one from before lists bare revisions.
+            for field in ("weights", "model_revisions"):
+                if field in measured:
+                    entry[field] = measured[field]
+            accepted.append(entry)
         out[name] = {
             "models": document["models"],
             "apps": [{"app_id": app["app_id"], "kms": app["kms"], "domains": app["domains"]} for app in document["apps"]],
@@ -136,6 +140,10 @@ def chains(release_document, live_result):
     An app's `verdict` is `match` (it runs an accepted release), `differs` (it runs something else), `absent` (the
     gateway holds no session for it) or `unobserved` (this build has no live data). The workload's verdict is
     `match` only when every app's is; otherwise it is the worst of them.
+
+    `evidence` is the release whose files the page shows: the one the matching apps were seen to run when they all
+    run the same one (`observed` true), and otherwise the latest accepted release as declared (`observed` false). A
+    newer release on the list says nothing about a CVM that still runs an older one.
     """
     out = []
     sessions = (live_result or {}).get("sessions", [])
@@ -165,8 +173,11 @@ def chains(release_document, live_result):
                          "running": running, "verdict": verdict, "expected": release_hash(matched or release, app["app_id"]),
                          "release": (matched or release or {}).get("release")})
         verdict = next((kind for kind in ("differs", "absent", "unobserved") if any(a["verdict"] == kind for a in apps)), "match")
+        running = {a["release"] for a in apps if a["verdict"] == "match"}
+        evidence = next((entry for entry in workload["accepted"] if entry["release"] in running), None) if len(running) == 1 else None
         out.append({"workload": name, "models": workload["models"], "apps": apps, "verdict": verdict,
-                    "accepted_sequence": workload["accepted_sequence"], "release": release})
+                    "accepted_sequence": workload["accepted_sequence"], "release": release,
+                    "evidence": evidence or release, "observed": evidence is not None})
     return out
 
 
@@ -174,7 +185,7 @@ def task_markdown(chain, gateway):
     """A task an agent can carry out to check one workload, with nothing taken from this site on trust."""
     name = chain["workload"]
     repository = MODELS_URL.removeprefix("https://github.com/")
-    release = chain["release"]
+    release = chain["evidence"]
     endpoints = ", ".join(
         ", ".join(f"`{domain}`" for domain in app.get("domains", [app["domain"]]))
         + f" (app `{app['app_id']}` on the {app['kms']} KMS)"
@@ -194,7 +205,8 @@ def task_markdown(chain, gateway):
              f"{MODELS_URL}/.github/workflows/accepted-releases.yml@refs/heads/main --deny-self-hosted-runners`."]
     if release:
         tag = release["release"]
-        lines += [f"4. For each release in that list (when this was written: `{tag}`), download its assets with "
+        seen = "the release the CVMs ran" if chain["observed"] else "the latest accepted release; no CVM was seen running an accepted release"
+        lines += [f"4. For each release in that list (when this was written, {seen}: `{tag}`), download its assets with "
                   f"`gh release download {tag} -R {repository}` and verify `measurements.json`: `gh attestation verify "
                   f"measurements.json -R {repository} --cert-identity {MODELS_URL}/.github/workflows/release-publish.yml@refs/tags/{tag} "
                   "--deny-self-hosted-runners`.",
@@ -204,6 +216,15 @@ def task_markdown(chain, gateway):
                   "7. For every image in `measurements.json` that has a `provenance`, verify its build: `gh attestation verify "
                   "oci://REPOSITORY@DIGEST -R PROVENANCE_REPOSITORY --deny-self-hosted-runners`, with the three values from that image's entry. An image without one is pinned "
                   "by digest only; report it as such."]
+        if release.get("weights"):
+            lines.append("8. For each entry under `weights` in `measurements.json`: the release asset it names as `manifest` must have the SHA-256 "
+                         "`manifest_sha256` and must equal the manifest embedded in each `app-compose.<app_id>.json` (config `weights-<name>`). "
+                         "Rebuild it: every line's SHA-256 must equal the file at that path in the Hugging Face repository `repository` at `revision` "
+                         "(`https://huggingface.co/REPOSITORY/resolve/REVISION/PATH`; the Hugging Face API lists a large file's SHA-256 as its LFS oid). "
+                         "Then read the compose: the serving container's entrypoint runs the check on that directory before the engine starts.")
+        else:
+            lines.append("8. This release lists bare `model_revisions`, without file manifests: report the weights as pinned by revision only, "
+                         "and note any file check the compose itself makes.")
     else:
         lines.append("4. The list held no release when this was written. If it still holds none, report that nothing is accepted.")
     lines += ["", "When this was written:"]
@@ -690,7 +711,7 @@ VERDICT_ONE = {"match": ("accepted", "matches"), "differs": ("unknown", "differs
 def chain_html(chain, gateway, base):
     """One tracked workload: a row that says whether its CVMs run the accepted release, and opens into the evidence."""
     kind, verdict = VERDICT[chain["verdict"]]
-    release = chain["release"]
+    release = chain["evidence"]
     key = chain["workload"]
     code = lambda value: f"<code>{html.escape(value)}</code>"  # noqa: E731
     short = lambda value: f'<code class="hash" title="{html.escape(value)}">{html.escape(value[:12])}</code>' if value else "none"  # noqa: E731
@@ -711,6 +732,8 @@ def chain_html(chain, gateway, base):
     state = "ok" if chain["verdict"] == "match" else "bad" if chain["verdict"] == "differs" else "part"
     note = "" if chain["verdict"] in ("match", "unobserved") else (
         " Until a CVM is redeployed from an accepted release, the steps below describe what it should run, not what it runs.")
+    if release and not chain["observed"] and chain["verdict"] != "unobserved":
+        note += f" They show the latest accepted release, {code(release['release'])}, as declared."
     steps.append((state, "Each app's CVM runs the compose of the accepted release",
                   f"{good} of {len(chain['apps'])} do. The gateway verifies each CVM's hardware quote, which carries the hash of the "
                   f"compose it runs; the accepted release says which hash it should be.{note}"
@@ -736,11 +759,24 @@ def chain_html(chain, gateway, base):
                       f"{attested} of {total} also carry a verified build attestation, which names the source they were built from. "
                       f'The rest are third-party images.<div class="scroll"><table><thead><tr><th>Image</th><th>Digest</th><th>Provenance</th></tr></thead><tbody>{"".join(rows)}</tbody></table></div>',
                       "<code>gh attestation verify oci://IMAGE@DIGEST -R SOURCE_REPOSITORY</code>"))
-        revs = release.get("model_revisions") or []
-        weights = ("Weights at revision " + ", ".join(code(revision[:12]) for revision in revs) + "; ") if revs else ""
-        steps.append(("ok", "Model weights and OS image are pinned",
-                      f"{weights}OS image {code(release['os']['name'])}.",
-                      "Both are in the measured compose and in <code>measurements.json</code>."))
+        weights = release.get("weights")
+        if weights:
+            download = release["url"].replace("/releases/tag/", "/releases/download/")
+            rows = "".join(f'<tr><td>{code(name)}</td><td>{code(item["repository"])}</td><td>{short(item["revision"])}</td>'
+                           f'<td><a href="{html.escape(download)}/{html.escape(item["manifest"])}">{short(item["manifest_sha256"])}</a></td></tr>'
+                           for name, item in sorted(weights.items()))
+            steps.append(("ok", "Model weights are checked file by file; the OS image is pinned",
+                          "The measured compose holds a manifest of each weight file's SHA-256, and the serving container checks the model "
+                          "directory against it on every start, before the engine runs. "
+                          f'OS image {code(release["os"]["name"])}.<div class="scroll"><table><thead><tr><th>Weights</th><th>Repository</th>'
+                          f'<th>Revision</th><th>Manifest</th></tr></thead><tbody>{rows}</tbody></table></div>',
+                          "Check the manifest asset's SHA-256, then rebuild it from the Hugging Face repository at that revision."))
+        else:
+            revs = release.get("model_revisions") or []
+            pinned = ("Weights at revision " + ", ".join(code(revision[:12]) for revision in revs) + "; ") if revs else ""
+            steps.append(("ok", "Model weights and OS image are pinned",
+                          f"{pinned}OS image {code(release['os']['name'])}.",
+                          "Both are in the measured compose and in <code>measurements.json</code>."))
     else:
         steps.append(("bad", "No release is accepted for this workload", "Its accepted list is empty.", ""))
 
