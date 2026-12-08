@@ -72,7 +72,7 @@ LEVEL_HEADING = {"cryptographic": "Checkable from hardware evidence and signatur
                  "declared": "Stated by Phala; not checkable from outside today"}
 LEVEL_SHORT = {"cryptographic": "checkable", "source": "by reading source", "declared": "on trust"}
 VERDICT = {"match": ("accepted", "runs an accepted release"), "differs": ("unknown", "does not run an accepted release"),
-           "absent": ("unknown", "no session at the gateway"), "unobserved": ("untracked", "not observed in this build")}
+           "absent": ("absent", "no session at the gateway"), "unobserved": ("untracked", "not observed in this build")}
 STATUS_TEXT = {
     "accepted": "runs a compose of an accepted release",
     "not-accepted": "runs a compose of a release that is not accepted",
@@ -144,12 +144,25 @@ def chains(release_document, live_result):
         apps = []
         for app in workload["apps"]:
             seen = [row for row in sessions if row["endpoint"] in app["domains"]]
-            running = seen[0]["compose_hash"] if seen else None
-            matched = next((entry for entry in workload["accepted"]
-                            if running and release_hash(entry, app["app_id"]) == running), None)
-            verdict = "unobserved" if not live_result else "absent" if not seen else "match" if matched else "differs"
-            apps.append({"app_id": app["app_id"], "kms": app["kms"], "domain": app["domains"][0], "running": running,
-                         "verdict": verdict, "expected": release_hash(matched or release, app["app_id"]),
+            if not live_result:
+                verdict, running, matched = "unobserved", None, None
+            elif not seen:
+                verdict, running, matched = "absent", None, None
+            else:
+                accepted_by_hash = {
+                    digest: entry
+                    for entry in workload["accepted"]
+                    if (digest := release_hash(entry, app["app_id"]))
+                }
+                mismatched = next((row for row in seen if row.get("compose_hash") not in accepted_by_hash), None)
+                if mismatched:
+                    verdict, running, matched = "differs", mismatched.get("compose_hash"), None
+                else:
+                    running = seen[0].get("compose_hash")
+                    matched = accepted_by_hash[running]
+                    verdict = "match"
+            apps.append({"app_id": app["app_id"], "kms": app["kms"], "domain": app["domains"][0], "domains": app["domains"],
+                         "running": running, "verdict": verdict, "expected": release_hash(matched or release, app["app_id"]),
                          "release": (matched or release or {}).get("release")})
         verdict = next((kind for kind in ("differs", "absent", "unobserved") if any(a["verdict"] == kind for a in apps)), "match")
         out.append({"workload": name, "models": workload["models"], "apps": apps, "verdict": verdict,
@@ -162,7 +175,11 @@ def task_markdown(chain, gateway):
     name = chain["workload"]
     repository = MODELS_URL.removeprefix("https://github.com/")
     release = chain["release"]
-    endpoints = ", ".join(f"`{app['domain']}` (app `{app['app_id']}` on the {app['kms']} KMS)" for app in chain["apps"])
+    endpoints = ", ".join(
+        ", ".join(f"`{domain}`" for domain in app.get("domains", [app["domain"]]))
+        + f" (app `{app['app_id']}` on the {app['kms']} KMS)"
+        for app in chain["apps"]
+    )
     lines = [f"# Check `{name}` on Phala confidential inference", "",
              f"Find out whether the confidential VMs that serve {', '.join(f'`{model}`' for model in chain['models'])} "
              f"run a release Phala has accepted. Their endpoints: {endpoints}. Report every step as passed, failed or not checked, "
@@ -384,102 +401,149 @@ def releases_html(document):
 
 
 CSS = """
-:root{--bg:#f7f8f3;--fg:#101310;--muted:#5c6059;--line:#d8d6cc;--card:#fbfcf8;--band:#eef0e7;--lime:#c5ff2e;--ok:#5f8700;--bad:#c81e1e;--warn:#946200;--info:#4a5fb5;
---head:"ABCArizonaFlare",Georgia,"Times New Roman",serif;--body:"ABCDiatype",system-ui,-apple-system,"Segoe UI",Arial,sans-serif}
-@media(prefers-color-scheme:dark){:root{--bg:#070908;--fg:#f7f8f3;--muted:#a0a59b;--line:#262b25;--card:#101310;--band:#161a16;--ok:#c5ff2e;--bad:#ff7a70;--warn:#f0c24b;--info:#aabbff}}
-*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.55 var(--body)}h1,h2,.brand{font-family:var(--head);font-weight:500;letter-spacing:-.01em}
-a{color:var(--info)}code{font:13px/1.4 ui-monospace,SFMono-Regular,Menlo,monospace;overflow-wrap:anywhere}p{margin:8px 0}
-.bar{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:12px 28px;background:var(--card);border-bottom:1px solid var(--line)}
-.brand{display:flex;align-items:center;gap:12px;color:var(--fg);text-decoration:none}.brand svg{display:block}.brand span{font-family:var(--body);color:var(--muted);font-size:14px;padding-left:12px;border-left:1px solid var(--line)}
-main{max-width:1240px;margin:0 auto;padding:32px 28px 80px}main.narrow{max-width:860px}
-button{font:inherit;font-size:14px;color:var(--fg);background:var(--card);border:1px solid var(--line);border-radius:4px;padding:7px 14px;cursor:pointer;white-space:nowrap}
-button:hover{border-color:var(--muted)}
-.titlerow{display:flex;flex-wrap:wrap;gap:12px 24px;align-items:center}h1{font-size:24px;line-height:1.2;margin:0}
-.lead{color:var(--muted);max-width:720px;margin:10px 0 0}.past{border:1px solid var(--warn);border-radius:4px;padding:10px 14px;margin:16px 0 0;background:var(--card)}
-.sec{margin:28px 0 0}.sec>header{background:var(--band);border:1px solid var(--line);padding:16px;display:flex;flex-wrap:wrap;gap:4px 16px;align-items:baseline}
-.sec>header h2{font-size:17px;margin:0}.sec>header p{margin:0;color:var(--muted);font-size:14px;flex-basis:100%}
-.sec>.body{background:var(--card);border:1px solid var(--line);border-top:0;margin:0 12px;padding:4px 0}.sec>.body.pad{padding:16px 20px}
-.row{display:grid;grid-template-columns:minmax(180px,300px) 1fr;gap:6px 24px;padding:16px 20px;border-top:1px solid var(--line);text-decoration:none;color:inherit}
-.row:first-child{border-top:0}a.row:hover{background:var(--band)}.row h3{font-size:15px;margin:0}.row p{margin:0;color:var(--muted);font-size:14px}
-.row .counts{display:block;margin-top:6px;font-size:13px}
-@media(max-width:700px){.row{grid-template-columns:1fr}}
-.level,.status,.badge{font-size:12px;border:1px solid currentColor;border-radius:999px;padding:1px 9px;white-space:nowrap}
-.cryptographic,.accepted{color:var(--ok)}.source{color:var(--info)}.declared,.untracked{color:var(--warn)}.not-accepted,.unknown{color:var(--bad)}
-.blurbs{margin:0 0 14px;padding-left:22px;color:var(--muted);font-size:14px}.blurbs b{color:var(--fg)}
-.tabs{display:flex;flex-wrap:wrap;gap:0;border-bottom:1px solid var(--line)}.tabs button{border:1px solid transparent;border-bottom:0;border-radius:4px 4px 0 0;background:none;color:var(--muted)}
-.tabs button[aria-selected=true]{border-color:var(--line);background:var(--card);color:var(--fg);font-weight:600;margin-bottom:-1px}
-.flow{display:none;padding:14px 0 0}.flow.on{display:block}.flow .svg{overflow-x:auto;padding:8px 0}.flow svg{display:block;height:auto;margin:0 auto}
-.flow svg text{font:12px var(--body);fill:var(--muted)}.flow svg text.title{font-weight:600;font-size:13px;fill:var(--fg)}
-.node rect{fill:var(--card);stroke:var(--fg);stroke-width:1.2}.node.repo rect{stroke:var(--info);fill:color-mix(in srgb,var(--info) 10%,var(--card))}
-.node.evidence rect{stroke:var(--warn);fill:color-mix(in srgb,var(--warn) 10%,var(--card))}.node.private rect{stroke:var(--muted);stroke-dasharray:5 4}
-.node.party rect{stroke:var(--muted)}.box rect{fill:none;stroke:var(--ok);stroke-width:1.5}.flow svg .box text{fill:var(--ok);font-size:11px;font-weight:600}
+:root{--bg:#f6f7f2;--fg:#111411;--muted:#5b6058;--line:#dcdad0;--card:#ffffff;--band:#eceee5;--lime:#c5ff2e;--ok:#4d7a00;--bad:#c62828;--warn:#9a6700;--info:#3651a8;--shadow:0 1px 2px rgba(17,20,17,.04),0 6px 20px rgba(17,20,17,.04);
+--sans:Inter,ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;--mono:ui-monospace,SFMono-Regular,"SF Mono",Menlo,Consolas,monospace}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]){--bg:#090b09;--fg:#f2f4ed;--muted:#979d92;--line:#232922;--card:#101410;--band:#151a15;--ok:#c5ff2e;--bad:#ff7b72;--warn:#f0c24b;--info:#94b0ff;--shadow:0 1px 2px rgba(0,0,0,.35),0 8px 24px rgba(0,0,0,.28)}}
+:root[data-theme=dark]{--bg:#090b09;--fg:#f2f4ed;--muted:#979d92;--line:#232922;--card:#101410;--band:#151a15;--ok:#c5ff2e;--bad:#ff7b72;--warn:#f0c24b;--info:#94b0ff;--shadow:0 1px 2px rgba(0,0,0,.35),0 8px 24px rgba(0,0,0,.28)}
+*{box-sizing:border-box}html{scroll-behavior:smooth}
+body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.6 var(--sans);-webkit-font-smoothing:antialiased}
+h1,h2,h3,h4{font-family:var(--sans);font-weight:600;letter-spacing:-.02em}
+a{color:var(--info);text-underline-offset:2px}a:hover{text-decoration-thickness:2px}
+code{font:12.5px/1.45 var(--mono);overflow-wrap:anywhere;background:color-mix(in srgb,var(--fg) 6%,transparent);padding:1px 5px;border-radius:4px}
+pre code{background:none;padding:0;border-radius:0}p{margin:8px 0}
+.bar{position:sticky;top:0;z-index:20;display:flex;align-items:center;justify-content:space-between;gap:16px;padding:12px 28px;background:color-mix(in srgb,var(--card) 86%,transparent);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);border-bottom:1px solid var(--line)}
+.brand{display:flex;align-items:center;gap:12px;color:var(--fg);text-decoration:none;font-weight:600}.brand svg{display:block}.brand span{color:var(--muted);font-size:13.5px;font-weight:500;padding-left:12px;border-left:1px solid var(--line)}
+.nav{display:flex;align-items:center;gap:18px}.nav a{color:var(--muted);text-decoration:none;font-size:13.5px;font-weight:500}.nav a:hover{color:var(--fg)}
+.bar-right{display:flex;align-items:center;gap:8px}
+@media(max-width:860px){.nav{display:none}}
+main{max-width:1160px;margin:0 auto;padding:40px 28px 96px}main.narrow{max-width:860px}
+button{font:inherit;font-size:13.5px;font-weight:500;color:var(--fg);background:var(--card);border:1px solid var(--line);border-radius:7px;padding:6px 13px;cursor:pointer;white-space:nowrap;transition:border-color .15s,background .15s}
+button:hover{border-color:var(--muted);background:var(--band)}
+.theme-btn{padding:6px 10px;color:var(--muted)}
+.eyebrow{font-size:11.5px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:var(--ok);margin:0 0 8px}
+.hero{margin:0 0 8px}.hero h1{font-size:clamp(28px,4vw,38px);line-height:1.15;letter-spacing:-.03em;margin:0}
+.lead{color:var(--muted);font-size:16px;line-height:1.6;max-width:720px;margin:12px 0 0}
+.past{border:1px solid var(--warn);border-radius:10px;padding:12px 16px;margin:18px 0 0;background:color-mix(in srgb,var(--warn) 8%,var(--card))}
+.agent{margin:28px 0 0;border:1px solid color-mix(in srgb,var(--ok) 45%,var(--line));border-left:4px solid var(--ok);border-radius:10px;background:color-mix(in srgb,var(--ok) 4%,var(--card));padding:22px 24px;box-shadow:var(--shadow)}
+.agent h2{font-size:18px;margin:0 0 6px}.agent p{margin:6px 0;max-width:820px;color:var(--muted)}.agent .acts{display:flex;flex-wrap:wrap;gap:12px 18px;align-items:center;margin:16px 0 8px}
+button.primary{background:var(--lime);border-color:var(--lime);color:#0f130d;font-weight:600;padding:9px 18px;font-size:14.5px;border-radius:8px}
+button.primary:hover{filter:brightness(.94);background:var(--lime);border-color:var(--lime)}
+.agent .note{max-width:820px;font-size:13.5px}
+.step{margin:48px 0 0;scroll-margin-top:76px}.step h2{font-size:22px;margin:0;letter-spacing:-.02em}.step p{margin:4px 0 0;color:var(--muted);font-size:14.5px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;margin:16px 0 0;padding:18px 22px;box-shadow:var(--shadow)}
+.card.runs,.card.rows{padding:0;overflow:hidden}
+.runhead,.run>summary{display:grid;grid-template-columns:minmax(220px,2fr) minmax(105px,.75fr) minmax(185px,1.05fr) minmax(250px,1.55fr);gap:8px 18px;align-items:center;padding:14px 20px}
+.runhead{font-size:11.5px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);background:var(--band);border-bottom:1px solid var(--line)}
+.run{border-top:1px solid var(--line)}.runhead+.run{border-top:0}.run>summary{list-style:none;cursor:pointer;color:var(--fg);font-size:14px;transition:background .12s}
+.run>summary::-webkit-details-marker{display:none}.run>summary:hover{background:color-mix(in srgb,var(--band) 70%,transparent)}
+.run-title{display:flex;align-items:flex-start;gap:8px;min-width:0}
+.run-title::before{content:"▸";flex:0 0 auto;width:14px;color:var(--muted);margin-top:1px;transition:transform .15s}.run[open]>summary .run-title::before{transform:rotate(90deg)}
+.run-title b{display:block;font-size:14.5px;overflow-wrap:anywhere}.run-sub{display:block;font-size:12.5px;color:var(--muted);font-weight:400;margin-top:2px;overflow-wrap:anywhere}
+.run>summary .status{justify-self:start}.run>summary .rel{color:var(--muted);overflow-wrap:anywhere}.run .inside{padding:8px 22px 20px 42px;border-top:1px solid var(--line);background:color-mix(in srgb,var(--band) 35%,var(--card))}
+.models-wrap{display:flex;flex-wrap:wrap;gap:6px;margin:10px 0 4px}.models-wrap code{font-size:12px;padding:2px 7px}
+.domains-list{margin-top:4px}.domains-list summary{font-size:12px;color:var(--muted)}.domains-list div{display:flex;flex-wrap:wrap;gap:4px 8px;margin-top:4px;font-size:12px}
+@media(max-width:780px){.runhead{display:none}.run>summary{grid-template-columns:1fr}.run .inside{padding:8px 16px 18px}}
+.untracked-card{padding:0;overflow:hidden}.untracked-card>details>summary{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px 16px;padding:14px 20px;list-style:none;cursor:pointer;color:var(--fg);font-size:14px}
+.untracked-card>details>summary::-webkit-details-marker{display:none}.untracked-card>details>summary:hover{background:color-mix(in srgb,var(--band) 70%,transparent)}
+.untracked-card .ut-left{display:flex;flex-wrap:wrap;align-items:center;gap:10px}.untracked-card .ut-right{font-size:13px;color:var(--info);white-space:nowrap}
+.untracked-card .ut-body{padding:0 20px 16px;border-top:1px solid var(--line)}
+.chain{list-style:none;margin:14px 0 6px;padding:0}.chain>li{position:relative;margin:0;padding:0 0 18px 28px;border-left:2px solid var(--line);margin-left:8px}
+.chain>li:last-child{border-left-color:transparent;padding-bottom:4px}
+.chain>li::before{content:"";position:absolute;left:-9px;top:3px;width:14px;height:14px;border-radius:50%;background:var(--card);border:2px solid var(--muted)}
+.chain>li.ok::before{border-color:var(--ok);background:var(--ok)}.chain>li.bad::before{border-color:var(--bad);background:var(--bad)}.chain>li.part::before{border-color:var(--warn);background:color-mix(in srgb,var(--warn) 25%,var(--card))}
+.chain h4{font-size:14.5px;margin:0 0 3px;letter-spacing:0;text-transform:none;color:var(--fg)}.chain p{margin:3px 0;font-size:13.5px}.chain .how{color:var(--muted);font-size:12.5px}
+.chain table{margin-top:8px;font-size:13px}
+.cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:14px;margin:16px 0 0}
+.col{background:var(--card);border:1px solid var(--line);border-radius:10px;border-top:3px solid var(--muted);padding:16px 18px;box-shadow:var(--shadow)}
+.col.cryptographic{border-top-color:var(--ok)}.col.source{border-top-color:var(--info)}.col.declared{border-top-color:var(--warn)}
+.col.cryptographic,.col.source,.col.declared{color:var(--fg)}.col h3{font-size:14px;margin:6px 0 0;font-weight:500;color:var(--muted);line-height:1.45}
+.col .n{font-size:32px;font-weight:700;line-height:1.05;font-variant-numeric:tabular-nums;letter-spacing:-.03em}
+.col.cryptographic .n{color:var(--ok)}.col.source .n{color:var(--info)}.col.declared .n{color:var(--warn)}
+.row{display:grid;grid-template-columns:minmax(180px,260px) 1fr auto;gap:6px 24px;align-items:center;padding:16px 20px;border-top:1px solid var(--line);text-decoration:none;color:inherit;transition:background .12s}
+.row:first-child{border-top:0}a.row:hover{background:color-mix(in srgb,var(--band) 75%,transparent)}
+.row h3{font-size:15px;margin:0}.row p{margin:0;color:var(--muted);font-size:14px;line-height:1.5}
+.row .counts{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}.row .arrow{color:var(--muted);font-size:16px;transition:transform .15s,color .15s}
+a.row:hover .arrow{transform:translateX(3px);color:var(--fg)}
+@media(max-width:700px){.row{grid-template-columns:1fr auto}}
+.level,.status,.badge{display:inline-block;font-size:12px;font-weight:500;border:1px solid color-mix(in srgb,currentColor 38%,transparent);background:color-mix(in srgb,currentColor 10%,transparent);border-radius:999px;padding:2px 10px;white-space:nowrap;line-height:1.35}
+.cryptographic,.accepted{color:var(--ok)}.source{color:var(--info)}.declared,.untracked{color:var(--warn)}.not-accepted,.unknown{color:var(--bad)}.absent{color:var(--muted)}
+.ref{margin:56px 0 0;padding-top:24px;border-top:1px solid var(--line);scroll-margin-top:76px}.ref>h2{font-size:20px;margin:0}.ref>p{color:var(--muted);font-size:14px;margin:4px 0 0}
+.sec{margin:20px 0 0;background:var(--card);border:1px solid var(--line);border-radius:10px;overflow:hidden;box-shadow:var(--shadow);scroll-margin-top:76px}
+.sec>header{background:var(--band);border-bottom:1px solid var(--line);padding:14px 20px;display:flex;flex-wrap:wrap;gap:4px 16px;align-items:baseline}
+.sec>header h2{font-size:16.5px;margin:0}.sec>header p{margin:0;color:var(--muted);font-size:13.5px;flex-basis:100%}
+.sec>.body{padding:0}.sec>.body.pad{padding:18px 20px}
+.tabs{display:inline-flex;flex-wrap:wrap;gap:4px;padding:4px;background:var(--band);border:1px solid var(--line);border-radius:8px}
+.tabs button{border:0;border-radius:6px;background:transparent;color:var(--muted);padding:6px 14px;font-size:13.5px}
+.tabs button:hover{color:var(--fg);background:transparent}
+.tabs button[aria-selected=true]{background:var(--card);color:var(--fg);font-weight:600;box-shadow:0 1px 2px rgba(0,0,0,.08)}
+.flow{display:none;padding:16px 0 0}.flow.on{display:block}.flow .svg{overflow-x:auto;padding:12px 0}.flow svg{display:block;height:auto;margin:0 auto}
+.flow svg text{font:12px var(--sans);fill:var(--muted)}.flow svg text.title{font-weight:600;font-size:13px;fill:var(--fg)}
+.node rect{fill:var(--card);stroke:var(--fg);stroke-width:1.25}.node.repo rect{stroke:var(--info);fill:color-mix(in srgb,var(--info) 9%,var(--card))}
+.node.evidence rect{stroke:var(--warn);fill:color-mix(in srgb,var(--warn) 9%,var(--card))}.node.private rect{stroke:var(--muted);stroke-dasharray:5 4}
+.node.party rect{stroke:var(--muted)}.box rect{fill:color-mix(in srgb,var(--ok) 3%,transparent);stroke:var(--ok);stroke-width:1.4}.flow svg .box text{fill:var(--ok);font-size:11px;font-weight:600}
 .edge path{stroke:var(--fg);stroke-width:1.3}.edge polygon{fill:var(--fg)}.badge circle{fill:var(--fg)}.flow svg .badge text{fill:var(--bg);font-weight:700;font-size:11px}
-.steps{margin:10px auto 0;max-width:860px;padding-left:26px}.steps li{margin:5px 0}
-.key{display:flex;flex-wrap:wrap;gap:6px 20px;margin:18px 0 0;padding-top:12px;border-top:1px solid var(--line);font-size:13px;color:var(--muted)}
-.key span{display:flex;align-items:center;gap:7px}.sw{display:inline-block;width:20px;height:13px;border:1.5px solid var(--fg);border-radius:3px}
+.steps{margin:12px auto 0;max-width:860px;padding-left:24px;color:var(--fg);font-size:14px}.steps li{margin:6px 0}
+.key{display:flex;flex-wrap:wrap;gap:8px 20px;margin:18px 0 0;padding-top:14px;border-top:1px solid var(--line);font-size:12.5px;color:var(--muted)}
+.key span{display:flex;align-items:center;gap:7px}.sw{display:inline-block;width:18px;height:12px;border:1.5px solid var(--fg);border-radius:3px}
 .sw-repo{border-color:var(--info);background:color-mix(in srgb,var(--info) 10%,transparent)}.sw-box{border-color:var(--ok)}
 .sw-private{border-color:var(--muted);border-style:dashed}.sw-evidence{border-color:var(--warn);background:color-mix(in srgb,var(--warn) 10%,transparent)}
-.sw-party{border-color:var(--muted)}.bysubject{font-size:14px;color:var(--muted);margin:12px 0 0}
-.chips{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0 0}.chip{border:1px solid var(--line);border-radius:4px;padding:4px 10px;font-size:13px;text-decoration:none;color:var(--fg);background:var(--bg)}
-.chip span{color:var(--muted);margin-left:6px}.sub{font-size:13px;color:var(--muted);margin:14px 0 0}
-.groups{columns:2 420px;column-gap:16px;padding:16px}.group{break-inside:avoid;border:1px solid var(--line);margin:0 0 16px}
-.group>header{background:var(--band);padding:10px 16px;display:flex;gap:10px;align-items:baseline;border-bottom:1px solid var(--line)}.group>header h3{font-size:15px;margin:0}
-.group>header span{font-size:13px;color:var(--muted)}.repo{display:block;padding:12px 16px;border-top:1px solid var(--line);text-decoration:none;color:inherit}
-.repo:first-of-type{border-top:0}a.repo:hover{background:var(--band)}.repo .top{display:flex;justify-content:space-between;gap:12px;align-items:baseline}
-.repo .name{font-weight:600;overflow-wrap:anywhere}.repo .rel{font-size:13px;color:var(--muted);white-space:nowrap}.repo .desc{font-size:13px;color:var(--muted);margin:2px 0 0}
-.tiles{display:flex;flex-wrap:wrap;gap:10px;margin:6px 0 12px}.tile{border:1px solid var(--line);border-radius:4px;padding:8px 14px;min-width:110px}
-.tile b{display:block;font-size:22px;line-height:1.1}.tile span{font-size:13px;color:var(--muted)}
-.legend{list-style:none;padding:0;font-size:13px;color:var(--muted);margin:8px 0}.legend .status,.legend .level{margin-right:6px}
-.scroll{overflow-x:auto}table{border-collapse:collapse;width:100%;font-size:14px}th,td{text-align:left;padding:7px 10px;border-bottom:1px solid var(--line);vertical-align:top}
-th{font-size:12px;letter-spacing:.05em;text-transform:uppercase;color:var(--muted)}.note{color:var(--muted);font-size:14px}
-details>summary{cursor:pointer;font-size:14px;color:var(--info)}pre{background:var(--bg);border:1px solid var(--line);border-radius:4px;padding:12px 14px;overflow-x:auto;font-size:13px}
-ul,ol{margin:4px 0;padding-left:22px}li{margin:3px 0}
-dialog{border:1px solid var(--line);border-radius:6px;background:var(--card);color:var(--fg);padding:0;width:min(900px,94vw);max-height:90vh}
-dialog::backdrop{background:rgba(0,0,0,.45)}dialog .head{position:sticky;top:0;display:flex;justify-content:space-between;align-items:center;gap:12px;padding:12px 20px;background:var(--band);border-bottom:1px solid var(--line)}
-dialog .head b{font-size:15px}dialog .content{padding:8px 24px 28px}dialog h2{font-size:20px;margin:18px 0 8px}dialog h3{font-size:16px;margin:24px 0 6px}
-dialog h4{font-size:12px;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);margin:14px 0 4px}.doc h4{font-size:14px;letter-spacing:0;text-transform:none;color:var(--fg)}
-.claim{border:1px solid var(--line);border-radius:4px;padding:14px 16px;margin:12px 0;background:var(--bg)}
-.claim header{display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between}.claim .id{text-decoration:none;color:inherit}.statement{font-size:16px}
-.workload{border:1px solid var(--line);border-radius:4px;padding:12px 16px;margin:10px 0}.workload header{display:flex;flex-wrap:wrap;gap:10px;justify-content:space-between}
-.timeline{list-style:none;padding:0;margin:0;border-left:2px solid var(--line)}.timeline li{padding:8px 0 8px 14px;margin:0}
-.timeline .now{border-left:2px solid var(--ok);margin-left:-2px}.timeline .meta{color:var(--muted);font-size:13px}
-.rels{list-style:none;padding:0;margin:0}.rels li{display:flex;gap:16px;align-items:baseline;padding:9px 20px;border-top:1px solid var(--line);margin:0}.rels li:first-child{border-top:0}
+.sw-party{border-color:var(--muted)}
+.groups{display:grid;grid-template-columns:repeat(auto-fit,minmax(360px,1fr));gap:16px;padding:18px 20px}.group{border:1px solid var(--line);border-radius:8px;overflow:hidden;align-self:start}
+.group>header{background:var(--band);padding:10px 16px;display:flex;justify-content:space-between;gap:10px;align-items:baseline;border-bottom:1px solid var(--line)}.group>header h3{font-size:14.5px;margin:0}
+.group>header span{font-size:12.5px;color:var(--muted)}.repo{display:block;padding:12px 16px;border-top:1px solid var(--line);text-decoration:none;color:inherit;transition:background .12s}
+.repo:first-of-type{border-top:0}a.repo:hover{background:color-mix(in srgb,var(--band) 75%,transparent)}.repo .top{display:flex;justify-content:space-between;gap:12px;align-items:baseline}
+.repo .name{font-weight:600;font-size:14px;overflow-wrap:anywhere}.repo .rel{font-size:12px;color:var(--muted);white-space:nowrap;font-family:var(--mono)}.repo .desc{font-size:13px;color:var(--muted);margin:3px 0 0;line-height:1.45}
+@media(max-width:520px){.groups{grid-template-columns:1fr}}
+.legend{list-style:none;padding:0;font-size:13px;color:var(--muted);margin:10px 0;display:flex;flex-direction:column;gap:5px}.legend .status,.legend .level{margin-right:6px}
+.scroll{overflow-x:auto}table{border-collapse:collapse;width:100%;font-size:13.5px}th,td{text-align:left;padding:8px 10px;border-bottom:1px solid var(--line);vertical-align:top}
+th{font-size:11.5px;font-weight:600;letter-spacing:.05em;text-transform:uppercase;color:var(--muted)}.note{color:var(--muted);font-size:13.5px}
+details>summary{cursor:pointer;font-size:14px;color:var(--info)}pre{background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:12px 14px;overflow-x:auto;font-size:13px}
+ul,ol{margin:4px 0;padding-left:22px}li{margin:4px 0}
+dialog{border:1px solid var(--line);border-radius:12px;background:var(--card);color:var(--fg);padding:0;width:min(900px,94vw);max-height:88vh;box-shadow:0 20px 60px rgba(0,0,0,.35)}
+dialog::backdrop{background:rgba(0,0,0,.55);backdrop-filter:blur(2px)}dialog .head{position:sticky;top:0;display:flex;justify-content:space-between;align-items:center;gap:12px;padding:14px 22px;background:var(--band);border-bottom:1px solid var(--line)}
+dialog .head b{font-size:15.5px}dialog .content{padding:12px 24px 32px}dialog h2{font-size:20px;margin:16px 0 8px}dialog h3{font-size:16px;margin:22px 0 6px}
+dialog h4{font-size:11.5px;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);margin:14px 0 6px}.doc h4{font-size:14.5px;letter-spacing:0;text-transform:none;color:var(--fg)}
+.claim{border:1px solid var(--line);border-radius:8px;padding:16px 18px;margin:14px 0;background:var(--bg)}
+.claim header{display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between;margin-bottom:6px}.claim .id{text-decoration:none;color:inherit}.statement{font-size:15.5px;font-weight:500;line-height:1.5}
+.workload{border:1px solid var(--line);border-radius:8px;padding:14px 18px;margin:12px 0}.workload header{display:flex;flex-wrap:wrap;gap:10px;justify-content:space-between}
+.changes{list-style:none;padding:0;margin:0}.changes li{display:grid;grid-template-columns:120px 1fr;gap:4px 16px;padding:11px 0;border-top:1px solid var(--line);margin:0}
+.changes li:first-child{border-top:0}.changes .when{color:var(--muted);font-size:13px;font-variant-numeric:tabular-nums}.changes .meta{color:var(--muted);font-size:13px}
+.rels{list-style:none;padding:0;margin:0}.rels li{display:flex;gap:16px;align-items:baseline;padding:10px 20px;border-top:1px solid var(--line);margin:0}.rels li:first-child{border-top:0}
 .rels .tag{font-weight:600;min-width:150px}.rels .when{margin-left:auto;color:var(--muted);font-size:13px}
-.hero{margin:0 0 4px}.hero h1{font-size:34px}
-.agent{margin:24px 0 0;border:2px solid var(--ok);border-radius:6px;background:var(--card);padding:20px 22px}
-.agent h2{font-size:18px;margin:0 0 6px}.agent p{margin:6px 0;max-width:820px}.agent .acts{display:flex;flex-wrap:wrap;gap:10px 16px;align-items:center;margin:14px 0 6px}
-button.primary{background:var(--lime);border-color:var(--lime);color:#101310;font-weight:600;padding:9px 18px;font-size:15px}
-.agent .note{max-width:820px}
-.step{margin:40px 0 0}.step h2{font-size:22px;margin:0}.step p{margin:2px 0 0;color:var(--muted);font-size:14px}
-.card{background:var(--card);border:1px solid var(--line);border-radius:6px;margin:14px 0 0;padding:16px 20px}
-.card.runs{padding:0}.runhead,.run>summary{display:grid;grid-template-columns:minmax(220px,2fr) minmax(150px,1fr) minmax(190px,1fr) minmax(200px,1.4fr);gap:6px 16px;align-items:center;padding:12px 20px}
-.runhead{font-size:12px;letter-spacing:.05em;text-transform:uppercase;color:var(--muted);border-bottom:1px solid var(--line)}
-.run{border-top:1px solid var(--line)}.runhead+.run{border-top:0}.run>summary{list-style:none;cursor:pointer;color:var(--fg);font-size:14px}
-.run>summary::-webkit-details-marker{display:none}.run>summary:hover{background:var(--band)}.run>summary b{font-size:15px;overflow-wrap:anywhere}
-.run>summary b::before{content:"▸";display:inline-block;width:16px;color:var(--muted)}.run[open]>summary b::before{content:"▾"}
-.run>summary .status{justify-self:start}.run>summary .rel{color:var(--muted);overflow-wrap:anywhere}.run .inside{padding:4px 20px 16px 36px;border-top:1px solid var(--line)}
-@media(max-width:760px){.runhead{display:none}.run>summary{grid-template-columns:1fr}}
-.chain{list-style:none;margin:16px 0 4px;padding:0}.chain>li{position:relative;margin:0;padding:0 0 18px 30px;border-left:2px solid var(--line);margin-left:9px}
-.chain>li:last-child{border-left-color:transparent;padding-bottom:4px}
-.chain>li::before{content:"";position:absolute;left:-10px;top:1px;width:14px;height:14px;border-radius:50%;background:var(--card);border:2px solid var(--muted)}
-.chain>li.ok::before{border-color:var(--ok);background:var(--ok)}.chain>li.bad::before{border-color:var(--bad);background:var(--bad)}.chain>li.part::before{border-color:var(--warn)}
-.chain h4{font-size:15px;margin:0 0 2px;letter-spacing:0;text-transform:none;color:var(--fg)}.chain p{margin:2px 0;font-size:14px}.chain .how{color:var(--muted);font-size:13px}
-.chain table{margin-top:6px;font-size:13px}.cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:14px;margin:14px 0 0}
-.col{background:var(--card);border:1px solid var(--line);border-radius:6px;border-top:4px solid var(--muted);padding:14px 16px}
-.col.cryptographic{border-top-color:var(--ok)}.col.source{border-top-color:var(--info)}.col.declared{border-top-color:var(--warn)}
-.col.cryptographic,.col.source,.col.declared{color:var(--fg)}.col h3{font-size:15px;margin:2px 0 0;font-weight:500}.col .n{font-size:30px;font-weight:700;line-height:1.1}.card.rows{padding:0}
-.col.cryptographic .n{color:var(--ok)}.col.source .n{color:var(--info)}.col.declared .n{color:var(--warn)}.col>p{font-size:13px;color:var(--muted);margin:4px 0 10px}
-.col a{display:block;padding:8px 0;border-top:1px solid var(--line);text-decoration:none;color:inherit;font-size:14px}.col a:hover{color:var(--info)}
-.col a code.id{display:block;color:var(--muted);font-size:12px}
-.ref{margin:48px 0 0;padding-top:20px;border-top:2px solid var(--line)}.ref>h2{font-size:20px;margin:0}.ref>p{color:var(--muted);font-size:14px;margin:2px 0 0}
-.changes{list-style:none;padding:0;margin:0}.changes li{display:grid;grid-template-columns:120px 1fr;gap:4px 16px;padding:10px 0;border-top:1px solid var(--line);margin:0}
-.changes li:first-child{border-top:0}.changes .when{color:var(--muted);font-size:13px}.changes .meta{color:var(--muted);font-size:13px}
-.back{display:inline-block;margin:0 0 14px;text-decoration:none;font-size:14px}footer{margin-top:40px;color:var(--muted);font-size:13px}
+.back{display:inline-block;margin:0 0 16px;text-decoration:none;font-size:14px;font-weight:500}
+footer{margin-top:48px;padding-top:20px;border-top:1px solid var(--line);color:var(--muted);font-size:13px;line-height:1.6}
 """
 
 
 SCRIPT = """<script>
 (function () {
+  var root = document.documentElement;
+  function currentTheme() {
+    var saved = root.getAttribute("data-theme");
+    if (saved) { return saved; }
+    return window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+  }
+  function syncToggle(theme) {
+    var toggle = document.getElementById("theme-toggle");
+    if (toggle) { toggle.textContent = theme === "dark" ? "Light" : "Dark"; toggle.setAttribute("aria-label", "Switch to " + (theme === "dark" ? "light" : "dark") + " theme"); }
+  }
+  function applyTheme(theme) {
+    root.setAttribute("data-theme", theme);
+    syncToggle(theme);
+  }
+  try {
+    var stored = localStorage.getItem("visibility-theme");
+    if (stored === "light" || stored === "dark") { applyTheme(stored); }
+    else { syncToggle(currentTheme()); }
+  } catch (e) { syncToggle(currentTheme()); }
+  var toggle = document.getElementById("theme-toggle");
+  if (toggle) {
+    toggle.addEventListener("click", function () {
+      var next = currentTheme() === "dark" ? "light" : "dark";
+      applyTheme(next);
+      try { localStorage.setItem("visibility-theme", next); } catch (e) {}
+    });
+  }
   document.querySelectorAll("button[data-copy]").forEach(function (button) {
     var label = button.textContent;
     button.addEventListener("click", function () {
@@ -611,7 +675,7 @@ def changes_html(revisions, current, base):
     return f'<ol class="changes">{"".join(shown)}</ol>{more}'
 
 
-VERDICT_ONE = {"match": ("accepted", "matches"), "differs": ("unknown", "differs"), "absent": ("unknown", "no session"),
+VERDICT_ONE = {"match": ("accepted", "matches"), "differs": ("unknown", "differs"), "absent": ("absent", "no session"),
                "unobserved": ("untracked", "not observed")}
 
 
@@ -625,16 +689,24 @@ def chain_html(chain, gateway, base):
     good = sum(app["verdict"] == "match" for app in chain["apps"])
     steps = []
 
-    rows = "".join(f'<tr><td>{short(app["app_id"])}</td><td>{html.escape(app["domain"])}</td><td>{short(app["running"])}</td>'
+    def endpoint_cell(app):
+        domains = app.get("domains") or [app["domain"]]
+        first = html.escape(domains[0])
+        if len(domains) == 1:
+            return first
+        rest = "".join(f"<code>{html.escape(d)}</code>" for d in domains[1:])
+        return f'{first}<details class="domains-list"><summary>+{len(domains) - 1} more endpoints</summary><div>{rest}</div></details>'
+
+    rows = "".join(f'<tr><td>{short(app["app_id"])}</td><td>{endpoint_cell(app)}</td><td>{short(app["running"])}</td>'
                    f'<td>{short(app["expected"])}</td><td><span class="status {VERDICT_ONE[app["verdict"]][0]}">'
                    f'{VERDICT_ONE[app["verdict"]][1]}</span></td></tr>' for app in chain["apps"])
-    state = "ok" if chain["verdict"] == "match" else "part" if chain["verdict"] == "unobserved" else "bad"
+    state = "ok" if chain["verdict"] == "match" else "bad" if chain["verdict"] == "differs" else "part"
     note = "" if chain["verdict"] in ("match", "unobserved") else (
         " Until a CVM is redeployed from an accepted release, the steps below describe what it should run, not what it runs.")
     steps.append((state, "Each app's CVM runs the compose of the accepted release",
                   f"{good} of {len(chain['apps'])} do. The gateway verifies each CVM's hardware quote, which carries the hash of the "
                   f"compose it runs; the accepted release says which hash it should be.{note}"
-                  '<div class="scroll"><table><thead><tr><th>App</th><th>Endpoint</th><th>Runs</th><th>Accepted</th><th></th></tr></thead>'
+                  '<div class="scroll"><table><thead><tr><th>App</th><th>Endpoint</th><th>Runs</th><th>Accepted</th><th>Status</th></tr></thead>'
                   f"<tbody>{rows}</tbody></table></div>",
                   f"<code>curl -s {html.escape(gateway)}/v1/aci/sessions</code> after verifying the gateway, and "
                   f"<code>python3 tools/render.py hash {html.escape(key)}</code> at the release tag."))
@@ -656,9 +728,11 @@ def chain_html(chain, gateway, base):
                       f"{attested} of {total} also carry a verified build attestation, which names the source they were built from. "
                       f'The rest are third-party images.<div class="scroll"><table><tbody>{"".join(rows)}</tbody></table></div>',
                       "<code>gh attestation verify oci://IMAGE@DIGEST -R SOURCE_REPOSITORY</code>"))
+        revs = release.get("model_revisions") or []
+        weights = ("Weights at revision " + ", ".join(code(revision[:12]) for revision in revs) + "; ") if revs else ""
         steps.append(("ok", "Model weights and OS image are pinned",
-                      "Weights at revision " + ", ".join(code(revision[:12]) for revision in release["model_revisions"])
-                      + f"; OS image {code(release['os']['name'])}.", "Both are in the measured compose and in <code>measurements.json</code>."))
+                      f"{weights}OS image {code(release['os']['name'])}.",
+                      "Both are in the measured compose and in <code>measurements.json</code>."))
     else:
         steps.append(("bad", "No release is accepted for this workload", "Its accepted list is empty.", ""))
 
@@ -666,10 +740,18 @@ def chain_html(chain, gateway, base):
                     for state, title, text, how in steps)
     task = html.escape(task_markdown(chain, gateway), quote=False)
     tag = code(release["release"]) if release else "none accepted"
+    models = chain["models"]
+    if len(models) == 1:
+        headline = f'<span class="run-title"><span><b>{html.escape(models[0])}</b><span class="run-sub">workload {html.escape(key)}</span></span></span>'
+        models_block = ""
+    else:
+        headline = (f'<span class="run-title"><span><b>{html.escape(key)}</b>'
+                    f'<span class="run-sub">{html.escape(models[0])} +{len(models) - 1} more models</span></span></span>')
+        models_block = '<div class="models-wrap">' + "".join(code(model) for model in models) + "</div>"
     return (f'<details class="run" id="run-{html.escape(key)}"><summary>'
-            f'<b>{html.escape(", ".join(chain["models"]))}</b><span>{good} of {len(chain["apps"])} apps</span>'
+            f'{headline}<span>{good} of {len(chain["apps"])} apps</span>'
             f'<span class="status {kind}">{verdict}</span><span class="rel">{tag}</span></summary>'
-            f'<div class="inside"><ol class="chain">{items}</ol><p><button type="button" data-copy="task-{html.escape(key)}">'
+            f'<div class="inside">{models_block}<ol class="chain">{items}</ol><p><button type="button" data-copy="task-{html.escape(key)}">'
             f'Copy this check for your agent</button> <a href="{base}tasks/{html.escape(key)}.md">tasks/{html.escape(key)}.md</a></p>'
             f'<script type="text/plain" id="task-{html.escape(key)}">{task}</script></div></details>')
 
@@ -682,7 +764,7 @@ def running_html(release_document, live_result, base):
     if found:
         good = sum(chain["verdict"] == "match" for chain in found)
         rows = "".join(chain_html(chain, gateway, base) for chain in found)
-        parts.append(f'<div class="card runs"><div class="runhead"><span>Model</span><span>CVMs on the accepted release</span>'
+        parts.append(f'<div class="card runs"><div class="runhead"><span>Workload / Model</span><span>Apps matched</span>'
                      f'<span>Status</span><span>Accepted release</span></div>{rows}</div>'
                      f'<p class="note">{good} of {len(found)} tracked models run an accepted release on every CVM. Open a row for its evidence.</p>')
     else:
@@ -693,12 +775,13 @@ def running_html(release_document, live_result, base):
             rows = "".join(f'<tr><td>{html.escape(row["endpoint"])}</td><td>{html.escape(row["model"] or "")}</td>'
                            f'<td><code title="{html.escape(row["compose_hash"] or "")}">{html.escape((row["compose_hash"] or "")[:12])}</code></td></tr>'
                            for row in others)
-            parts.append(f'<div class="card"><p><span class="status untracked">not tracked yet</span> The gateway has verified '
-                         f'{len(others)} more sessions whose workloads have no release in confidential-models yet. Their hardware '
-                         'quote is verified, but there is no public source to tie the compose hash to.</p>'
-                         f'<details><summary>The {len(others)} sessions</summary><div class="scroll"><table><thead><tr><th>Endpoint</th>'
-                         f'<th>Model</th><th>Compose hash</th></tr></thead><tbody>{rows}</tbody></table></div></details>'
-                         f'<p class="note">Observed {html.escape(live_result["observed_at"])}.</p></div>')
+            parts.append(f'<div class="card untracked-card"><details><summary>'
+                         f'<span class="ut-left"><span class="status untracked">not tracked yet</span>'
+                         f'<span>{len(others)} verified gateway sessions have no release in confidential-models yet</span></span>'
+                         f'<span class="ut-right">View {len(others)} sessions ▸</span></summary>'
+                         f'<div class="ut-body"><p class="note">Their hardware quote is verified by the gateway, but there is no public source to tie the compose hash to yet. Observed {html.escape(live_result["observed_at"])}.</p>'
+                         f'<div class="scroll"><table><thead><tr><th>Endpoint</th>'
+                         f'<th>Model</th><th>Compose hash</th></tr></thead><tbody>{rows}</tbody></table></div></div></details></div>')
     return "".join(parts), found
 
 
@@ -727,7 +810,7 @@ def page(files, revision, revisions, base="", release_document=None, live_result
                             f'<h2>{html.escape(info["title"])}</h2><p>{rich(info["intro"])}</p><ul class="legend">{legend}</ul>'
                             + "".join(claim_html(c) for c in mine)))
         subjects.append(f'<a class="row" href="#contract-{subject}"><h3>{html.escape(info["title"])}</h3>'
-                        f'<p>{rich_plain(first_sentence(info["intro"]))}<span class="counts">{counts}</span></p></a>')
+                        f'<p>{rich_plain(first_sentence(info["intro"]))}<span class="counts">{counts}</span></p><span class="arrow" aria-hidden="true">&rarr;</span></a>')
 
     # reference: how it works
     found_flows = flows(files)
@@ -752,7 +835,7 @@ def page(files, revision, revisions, base="", release_document=None, live_result
         title = DOC_TITLES.get(name) or (re.search(r"^#\s+(.+)$", text, re.M) or [None, stem])[1]
         body = md.to_html(re.sub(r"\A\s*#\s+.*\n", f"# {title}\n", text, count=1), spec_link, shift=1, prefix=f"{stem}-")
         sheets.append(sheet(f"doc-{stem}", title, f'<div class="doc">{body}</div>'))
-        background.append(f'<a class="row" href="#doc-{stem}"><h3>{html.escape(title)}</h3><p>{unlinked(summary(text))}</p></a>')
+        background.append(f'<a class="row" href="#doc-{stem}"><h3>{html.escape(title)}</h3><p>{unlinked(summary(text))}</p><span class="arrow" aria-hidden="true">&rarr;</span></a>')
 
     # reference: repositories
     groups = {}
@@ -783,14 +866,17 @@ def page(files, revision, revisions, base="", release_document=None, live_result
     step_running = (f'<div class="step" id="running"><div><h2>What is running now</h2><p>Whether each model runs '
                     'what Phala accepted. Open a row for the evidence, down to the source of its images, and a check to hand to your agent.</p></div></div>'
                     f"{running}") if latest else ""
+    nav_links = (('<a href="#running">Running now</a>' if latest else '')
+                 + '<a href="#claims">Claims</a><a href="#changes">Changes</a><a href="#flows">How it works</a><a href="#repos">Repositories</a>')
     return f"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>{html.escape(TITLE)}</title><style>{CSS}</style></head>
 <body>
 <div class="bar"><a class="brand" href="{base or './'}">{LOGO}<span>Confidential inference</span></a>
-<a href="#changes"><button type="button">{html.escape(chip)}</button></a></div>
+<nav class="nav" aria-label="Page sections">{nav_links}</nav>
+<div class="bar-right"><button class="theme-btn" id="theme-toggle" type="button" aria-label="Toggle theme">Theme</button><a href="#changes"><button type="button">{html.escape(chip)}</button></a></div></div>
 <main>
-<div class="hero"><h1>{html.escape(TITLE)}</h1><p class="lead">{html.escape(LEAD)}</p></div>
+<div class="hero"><p class="eyebrow">Confidential Inference Transparency</p><h1>{html.escape(TITLE)}</h1><p class="lead">{html.escape(LEAD)}</p></div>
 {past}
 
 <section class="agent" id="agent"><h2>Start here: give this page to your agent</h2>
@@ -912,7 +998,8 @@ def repo_page(repo, files, release_document, repo_releases=None):
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>{html.escape(name)} · {TITLE}</title><style>{CSS}</style></head>
 <body>
-<div class="bar"><a class="brand" href="../">{LOGO}<span>Confidential inference</span></a></div>
+<div class="bar"><a class="brand" href="../">{LOGO}<span>Confidential inference</span></a>
+<div class="bar-right"><button class="theme-btn" id="theme-toggle" type="button" aria-label="Toggle theme">Theme</button></div></div>
 <main class="narrow">
 <a class="back" href="../">&larr; All claims</a>
 <h1>{html.escape(name)}</h1>
@@ -923,7 +1010,7 @@ def repo_page(repo, files, release_document, repo_releases=None):
 <section class="sec"><header><h2>Releases</h2></header><div class="body">{releases_block}</div></section>
 <section class="sec"><header><h2>Where it appears in "How it works"</h2></header><div class="body pad">{f"<ul>{flow_list}</ul>" if flow_list else '<p class="note">None.</p>'}</div></section>
 <section class="sec"><header><h2>Contracts that name it</h2></header><div class="body pad">{f"<ul>{claim_list}</ul>" if claim_list else '<p class="note">None.</p>'}</div></section>
-</main></body></html>
+</main>{SCRIPT}</body></html>
 """
 
 

@@ -7,11 +7,11 @@ the classes `node <kind>`, `box`, `edge` and `badge`. Standard library only.
 """
 import html
 
-W, H = 190, 78          # a node
-GAP_X, GAP_Y = 64, 70   # between nodes
-PAD = 14                # a box around its nodes
-TOP = 34                # room above the first row for a box title
-LANE = 15               # between two edges that join the same pair of nodes
+W, H = 196, 80          # a node
+GAP_X, GAP_Y = 80, 78   # between nodes
+PAD = 18                # a box around its nodes
+TOP = 42                # room above the first row for a box title
+LANE = 16               # between two edges that join the same pair of nodes
 KINDS = ("repo", "evidence", "party", "private", "step")
 
 
@@ -60,10 +60,10 @@ def svg(flow):
            f'width="100%" style="max-width:{width:.0f}px" xmlns="http://www.w3.org/2000/svg">']
     for box in flow.get("boxes", []):
         places = [_place(nodes[name]) for name in box["nodes"]]
-        x1, y1 = min(x for x, _ in places) - PAD, min(y for _, y in places) - PAD - 14
+        x1, y1 = min(x for x, _ in places) - PAD, min(y for _, y in places) - PAD - 18
         x2, y2 = max(x for x, _ in places) + W + PAD, max(y for _, y in places) + H + PAD
-        out.append(f'<g class="box"><rect x="{x1:.1f}" y="{y1:.1f}" width="{x2 - x1:.1f}" height="{y2 - y1:.1f}" rx="10"/>'
-                   f'<text x="{x1 + 10:.1f}" y="{y1 + 15:.1f}">{html.escape(box["title"])} · attested</text></g>')
+        out.append(f'<g class="box"><rect x="{x1:.1f}" y="{y1:.1f}" width="{x2 - x1:.1f}" height="{y2 - y1:.1f}" rx="12"/>'
+                   f'<text x="{x1 + 12:.1f}" y="{y1 + 16:.1f}">{html.escape(box["title"])} · attested</text></g>')
     out += [_edge(edge, nodes) for edge in flow["edges"]]
     for node in flow["nodes"]:
         x, y = _place(node)
