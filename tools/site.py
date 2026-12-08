@@ -732,7 +732,7 @@ def chain_html(chain, gateway, base):
                       else "third party: pinned by digest only")
             rows.append(f'<tr><td>{code(image["repository"] + ":" + image["tag"])}</td><td><code class="hash" title="{html.escape(image["digest"])}">{html.escape(image["digest"][7:19])}</code></td><td>{source}</td></tr>')
         total = len(release["images"])
-        steps.append(("ok" if attested == total else "part", "Its images are pinned by digest",
+        steps.append(("ok", "Its images are pinned by digest",
                       f"{attested} of {total} also carry a verified build attestation, which names the source they were built from. "
                       f'The rest are third-party images.<div class="scroll"><table><thead><tr><th>Image</th><th>Digest</th><th>Provenance</th></tr></thead><tbody>{"".join(rows)}</tbody></table></div>',
                       "<code>gh attestation verify oci://IMAGE@DIGEST -R SOURCE_REPOSITORY</code>"))
