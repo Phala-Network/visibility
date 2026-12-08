@@ -139,7 +139,7 @@ The images Phala builds (sglang, phala-inference-guard, pig-tail, cvm-log-collec
 
 ## `workload/weights-revision`
 
-A tracked CVM downloads model weights at the Hugging Face revision its measured compose names. For a release whose measurements.json lists `weights`, the measured compose also holds each weight set's file manifest, and the serving container's entrypoint checks, on every start and before the engine runs, that the model directory holds exactly the listed files with the listed SHA-256. A release without `weights` is held only to the file checks its own compose makes.
+For an observed app, the compose hash in its attestation names the signed release whose compose it runs. For a release whose measurements.json lists `weights`, that compose holds each weight set's file manifest, and the serving container's entrypoint checks, on every start and before the engine runs, that the model directory holds exactly the listed files with the listed SHA-256. A release without `weights` pins a Hugging Face revision and is held only to the file checks its own compose makes.
 
 **Level:** `source`. True of public source that a cryptographic claim pins. Check by reading it.
 
@@ -150,15 +150,17 @@ A tracked CVM downloads model weights at the Hugging Face revision its measured 
 
 **Check**
 
-1. Read the download and check services and the serving container's entrypoint in the compose.
-2. For a release with `weights`: the manifest asset's SHA-256 equals `manifest_sha256`, and the asset equals the manifest embedded in each app's compose.
-3. Rebuild each manifest: every line's SHA-256 equals the file at that path in the Hugging Face repository at that revision (the Hugging Face API lists a large file's SHA-256 as its LFS oid).
+1. Match each app's attested compose hash to a release that gives that app this hash; what the release states holds for that app only.
+2. Read the services that download and check weights and the serving container's entrypoint in that release's compose.
+3. For a release with `weights`: the manifest asset's SHA-256 equals `manifest_sha256`, and the asset equals the manifest embedded in each app's compose.
+4. Rebuild each manifest: every line's SHA-256 equals the file at that path in the Hugging Face repository at that revision (the Hugging Face API lists a large file's SHA-256 as its LFS oid).
 
 **Limits**
 
 - The content of a revision is as Hugging Face holds it.
 - A privileged container is not bound by the read-only mount of the model directory.
 - What an earlier release of the same app left on its persistent disk is trusted.
+- Which files the engine reads for a given request, and whether a file changes after the start check, are outside this claim.
 
 ## `workload/gpu-evidence`
 
