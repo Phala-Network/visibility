@@ -488,12 +488,13 @@ a.row:hover .arrow{transform:translateX(3px);color:var(--fg)}
 .sw-repo{border-color:var(--info);background:color-mix(in srgb,var(--info) 10%,transparent)}.sw-box{border-color:var(--ok)}
 .sw-private{border-color:var(--muted);border-style:dashed}.sw-evidence{border-color:var(--warn);background:color-mix(in srgb,var(--warn) 10%,transparent)}
 .sw-party{border-color:var(--muted)}
-.groups{display:grid;grid-template-columns:repeat(auto-fit,minmax(360px,1fr));gap:16px;padding:18px 20px}.group{border:1px solid var(--line);border-radius:8px;overflow:hidden;align-self:start}
+.groups{display:grid;grid-template-columns:1fr 1fr;gap:16px;padding:18px 20px;align-items:start}.group-col{display:flex;flex-direction:column;gap:16px;min-width:0}
+.group{border:1px solid var(--line);border-radius:8px;overflow:hidden}
+@media(max-width:820px){.groups{grid-template-columns:1fr}}
 .group>header{background:var(--band);padding:10px 16px;display:flex;justify-content:space-between;gap:10px;align-items:baseline;border-bottom:1px solid var(--line)}.group>header h3{font-size:14.5px;margin:0}
 .group>header span{font-size:12.5px;color:var(--muted)}.repo{display:block;padding:12px 16px;border-top:1px solid var(--line);text-decoration:none;color:inherit;transition:background .12s}
-.repo:first-of-type{border-top:0}a.repo:hover{background:color-mix(in srgb,var(--band) 75%,transparent)}.repo .top{display:flex;justify-content:space-between;gap:12px;align-items:baseline}
+.repo:first-of-type{border-top:0}a.repo:hover{background:color-mix(in srgb,var(--band) 75%,transparent)}.repo .top{display:flex;flex-wrap:wrap;justify-content:space-between;gap:2px 12px;align-items:baseline}
 .repo .name{font-weight:600;font-size:14px;overflow-wrap:anywhere}.repo .rel{font-size:12px;color:var(--muted);white-space:nowrap;font-family:var(--mono)}.repo .desc{font-size:13px;color:var(--muted);margin:3px 0 0;line-height:1.45}
-@media(max-width:520px){.groups{grid-template-columns:1fr}}
 .legend{list-style:none;padding:0;font-size:13px;color:var(--muted);margin:10px 0;display:flex;flex-direction:column;gap:5px}.legend .status,.legend .level{margin-right:6px}
 .scroll{overflow-x:auto}table{border-collapse:collapse;width:100%;font-size:13.5px}th,td{text-align:left;padding:8px 10px;border-bottom:1px solid var(--line);vertical-align:top}
 th{font-size:11.5px;font-weight:600;letter-spacing:.05em;text-transform:uppercase;color:var(--muted)}.note{color:var(--muted);font-size:13.5px}
@@ -841,7 +842,7 @@ def page(files, revision, revisions, base="", release_document=None, live_result
     groups = {}
     for repo in repos["repos"]:
         groups.setdefault(repo.get("group", "Repositories"), []).append(repo)
-    group_cards = []
+    group_cols, col_weights = [[], []], [0, 0]
     for title, members in groups.items():
         rows = []
         for repo in members:
@@ -850,8 +851,12 @@ def page(files, revision, revisions, base="", release_document=None, live_result
                      f'<span class="rel">{release_text(release) if release else ("not public" if repo["source"] != "public" else "")}</span></div>'
                      f'<p class="desc">{rich_plain(repo["role"])}</p>')
             rows.append(f'<a class="repo" href="{repo_href(repo["repository"])}">{inner}</a>' if repo_pages else f'<div class="repo">{inner}</div>')
-        group_cards.append(f'<div class="group"><header><h3>{html.escape(title)}</h3><span>{len(members)} '
-                           f'{"repository" if len(members) == 1 else "repositories"}</span></header>{"".join(rows)}</div>')
+        card = (f'<div class="group"><header><h3>{html.escape(title)}</h3><span>{len(members)} '
+                f'{"repository" if len(members) == 1 else "repositories"}</span></header>{"".join(rows)}</div>')
+        pick = 0 if col_weights[0] <= col_weights[1] else 1
+        group_cols[pick].append(card)
+        col_weights[pick] += len(members) + 1
+    group_cards = [f'<div class="group-col">{"".join(col)}</div>' for col in group_cols if col]
     in_tcb = sum(repo["tcb"] for repo in repos["repos"])
     everything = inventory_html(repos, repo_releases, repo_href if repo_pages else None)
 
