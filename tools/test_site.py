@@ -204,7 +204,7 @@ class Chains(unittest.TestCase):
         (chain,) = site.chains(DOCUMENT, self.live())
         task = site.task_markdown(chain, "https://gateway.example.com")
         for needed in ("https://gateway.example.com/v1/aci/sessions", "two.example.com", "three.example.com", "accepted-releases.yml@refs/heads/main",
-                       "release-publish.yml@refs/tags/demo/2026-12-01", "tools/render.py hash demo", "nothing below is evidence"):
+                       "release-publish.yml@refs/tags/TAG", "the compose hash of app `111111111111…` matches `demo/2026-12-01`", "tools/render.py hash demo", "nothing below is evidence"):
             self.assertIn(needed, task)
 
     def two_releases(self):
@@ -224,20 +224,22 @@ class Chains(unittest.TestCase):
     def test_the_evidence_is_the_release_the_cvm_runs_not_the_newest_accepted(self):
         (chain,) = site.chains(self.two_releases(), LIVE)  # the app runs "a" * 64, release A's hash
         self.assertEqual(chain["release"]["release"], "demo/2026-12-02")
-        self.assertEqual((chain["evidence"]["release"], chain["observed"]), ("demo/2026-12-01", True))
+        self.assertEqual(self.shown(chain), [("demo/2026-12-01", [ONE])])
+        self.assertEqual(chain["common"]["release"], "demo/2026-12-01")
         row = site.chain_html(chain, "https://gateway.example.com", "")
         self.assertIn("d" * 12, row)  # A's revision
         self.assertNotIn("7" * 12, row)  # not B's manifest
         task = site.task_markdown(chain, "https://gateway.example.com")
-        self.assertIn("the release the CVMs ran: `demo/2026-12-01`", task)
+        self.assertIn("the compose hash of every app matches `demo/2026-12-01`", task)
         self.assertIn("bare `model_revisions`", task)
+        self.assertNotIn("manifest_sha256", task)
 
     def test_a_release_with_weights_shows_its_manifests_and_the_task_rebuilds_them(self):
         doc = self.two_releases()
         live = json.loads(json.dumps(LIVE))
         live["sessions"][0]["compose_hash"] = "5" * 64
         (chain,) = site.chains(doc, live)
-        self.assertEqual((chain["evidence"]["release"], chain["observed"]), ("demo/2026-12-02", True))
+        self.assertEqual(self.shown(chain), [("demo/2026-12-02", [ONE])])
         row = site.chain_html(chain, "https://gateway.example.com", "")
         self.assertIn("checked file by file", row)
         self.assertIn("org/model", row)
@@ -248,9 +250,64 @@ class Chains(unittest.TestCase):
 
     def test_with_no_cvm_seen_the_evidence_is_the_latest_release_as_declared(self):
         (chain,) = site.chains(self.two_releases(), {"sessions": [], "observed_at": "t", "gateway": "g"})
-        self.assertEqual((chain["evidence"]["release"], chain["observed"]), ("demo/2026-12-02", False))
-        self.assertIn("as declared", site.chain_html(chain, "https://gateway.example.com", ""))
-        self.assertIn("no CVM was seen running an accepted release", site.task_markdown(chain, "https://gateway.example.com"))
+        self.assertEqual(self.shown(chain), [("demo/2026-12-02", [])])
+        self.assertIsNone(chain["common"])
+        self.assertIn("Which release the CVMs run is unknown", site.chain_html(chain, "https://gateway.example.com", ""))
+        self.assertIn("which release the CVMs run is unknown", site.task_markdown(chain, "https://gateway.example.com"))
+        (unobserved,) = site.chains(self.two_releases(), None)
+        self.assertIn("Which release the CVMs run is unknown", site.chain_html(unobserved, "g", ""))
+
+    @staticmethod
+    def shown(chain):
+        return [(item["release"]["release"], item["apps"]) for item in chain["shown"]]
+
+    def session(self, endpoint, digest):
+        return {"endpoint": endpoint, "model": "demo/<model>", "status": "accepted", "release": None, "compose_hash": digest}
+
+    def test_one_app_running_two_accepted_releases_shows_both_whatever_the_order(self):
+        doc = self.two_releases()  # A gives app ONE "a" * 64, B gives it "5" * 64
+        views = []
+        for order in (("a", "5"), ("5", "a")):
+            live = {"observed_at": "t", "gateway": "g", "sessions": [self.session("demo.example.com", c * 64) for c in order]}
+            (chain,) = site.chains(doc, live)
+            views.append((self.shown(chain), chain["common"], chain["apps"][0]["releases"], site.chain_html(chain, "g", ""),
+                          site.task_markdown(chain, "g")))
+        self.assertEqual(views[0], views[1])
+        shown, common, releases, row, task = views[0]
+        self.assertEqual((shown, common), ([("demo/2026-12-02", [ONE]), ("demo/2026-12-01", [ONE])], None))
+        self.assertEqual(releases, ["demo/2026-12-01", "demo/2026-12-02"])
+        self.assertIn("7" * 12, row)  # B's manifest
+        self.assertIn("d" * 12, row)  # and A's revision
+        self.assertIn("only for the apps listed with it", row)
+        self.assertIn("manifest_sha256", task)
+        self.assertIn("9. A release that lists bare `model_revisions`", task)
+
+    def test_two_apps_on_two_accepted_releases_both_match_and_neither_speaks_for_the_other(self):
+        doc = self.two_releases()
+        workload = doc["workloads"]["demo"]
+        workload["apps"].append({"app_id": TWO, "kms": "base", "domains": ["two.example.com"]})
+        workload["accepted"][1]["apps"].append({"app_id": TWO, "compose_hash": "8" * 64})
+        live = {"observed_at": "t", "gateway": "g", "sessions": [self.session("demo.example.com", "a" * 64),
+                                                                  self.session("two.example.com", "8" * 64)]}
+        (chain,) = site.chains(doc, live)
+        self.assertEqual(chain["verdict"], "match")
+        self.assertIsNone(chain["common"])
+        self.assertEqual(self.shown(chain), [("demo/2026-12-02", [TWO]), ("demo/2026-12-01", [ONE])])
+        task = site.task_markdown(chain, "g")
+        self.assertNotIn("unknown", task)
+        self.assertIn("the compose hash of app `222222222222…` matches `demo/2026-12-02`; "
+                      "the compose hash of app `111111111111…` matches `demo/2026-12-01`", task)
+        self.assertIn("Release demo/2026-12-02 is signed", site.chain_html(chain, "g", ""))
+
+    def test_one_matching_app_does_not_speak_for_an_app_without_a_session(self):
+        doc = json.loads(json.dumps(DOCUMENT))
+        doc["workloads"]["demo"]["apps"] = doc["workloads"]["demo"]["apps"][:2]
+        (chain,) = site.chains(doc, LIVE)  # ONE runs A; TWO has no session
+        self.assertEqual(chain["verdict"], "absent")
+        self.assertIsNone(chain["common"])
+        self.assertEqual(self.shown(chain), [("demo/2026-12-01", [ONE])])
+        self.assertIn("no accepted release matched app `222222222222…`", site.task_markdown(chain, "g"))
+        self.assertIn("matches this release", site.chain_html(chain, "g", ""))
 
     def test_releases_carry_weights_or_the_revisions_of_releases_from_before(self):
         models = Path(tempfile.mkdtemp())
@@ -278,7 +335,7 @@ class Chains(unittest.TestCase):
         live["sessions"].append({"endpoint": "alt.example.com", "model": "demo/alt", "status": "unknown", "release": None, "compose_hash": "9" * 64})
         (chain,) = site.chains(doc, live)
         self.assertEqual(chain["verdict"], "differs")
-        self.assertEqual(chain["apps"][0]["running"], "9" * 64)
+        self.assertEqual([item["compose_hash"] for item in chain["apps"][0]["running"]], ["a" * 64, "9" * 64])
         self.assertIn("alt.example.com", site.task_markdown(chain, "https://gateway.example.com"))
 
     def test_the_markdown_copy_puts_the_state_and_the_checks_before_the_specification(self):
