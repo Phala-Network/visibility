@@ -218,7 +218,7 @@
         "https://github.com/Phala-Network/confidential-models/blob/main/tools/policy.json"
       ],
       "check": [
-        "For an image with a recorded provenance: `gh attestation verify oci://REPOSITORY@DIGEST -R RECORDED_REPOSITORY --deny-self-hosted-runners`, with the three values from that image's entry."
+        "For an image with a recorded provenance: `gh attestation verify oci://REPOSITORY@DIGEST -R RECORDED_REPOSITORY --cert-identity https://github.com/RECORDED_REPOSITORY/WORKFLOW@REF --deny-self-hosted-runners`, with the values from that image's entry and its `provenance`, and check that the commit the signature names equals `provenance.commit`. Without `--cert-identity`, any workflow in that repository would pass."
       ],
       "limits": [
         "A null entry is a third-party image: no attestation was verified, which does not mean the image is suspect.",
