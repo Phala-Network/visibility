@@ -41,7 +41,7 @@ class Build(unittest.TestCase):
             live_path = Path(tmp) / "in.json"
             live_path.write_text(json.dumps(LIVE))
             names, out = self.build(tmp, live_path=live_path)
-            self.assertEqual(names, ["claims.json", "index.html", "live.json", "llms.txt", "page.md", "repo", "repos.json",
+            self.assertEqual(names, ["claims.json", "favicon.ico", "index.html", "live.json", "llms.txt", "page.md", "repo", "repos.json",
                                      "revisions.json", "tasks"])
             page = (out / "index.html").read_text()
             claims = json.loads((out / "claims.json").read_text())
@@ -309,6 +309,25 @@ class Chains(unittest.TestCase):
         self.assertIn("no accepted release matched app `222222222222…`", site.task_markdown(chain, "g"))
         self.assertIn("matches this release", site.chain_html(chain, "g", ""))
 
+    def test_times_come_from_the_observation_and_the_signature_log(self):
+        self.assertEqual(site.signed_time([{"verificationResult": {"verifiedTimestamps": [
+            {"type": "Tlog", "timestamp": "2026-12-09T09:34:39+08:00"}]}}]), "2026-12-09T01:34:39Z")
+        self.assertIsNone(site.signed_time([{"verificationResult": {}}]))
+        doc = self.two_releases()
+        doc["workloads"]["demo"]["accepted"][0]["signed_at"] = "2026-12-01T10:00:00Z"
+        (chain,) = site.chains(doc, LIVE)  # the app runs release A
+        row = site.chain_html(chain, "g", "")
+        self.assertIn('<span class="ago" data-at="2026-12-01T10:00:00Z"></span></span></summary>', row)
+        self.assertIn("Signed 2026-12-01 10:00 UTC", row)
+        self.assertIn("When this was written (the gateway was read at 2026-12-03T00:00:00Z):", site.task_markdown(chain, "g"))
+        page = site.page(site.working_files(), None, [], release_document=doc, live_result=LIVE)
+        self.assertIn('data-at="2026-12-03T00:00:00Z" data-stale="7200"></span><time datetime="2026-12-03T00:00:00Z">2026-12-03 00:00 UTC</time>', page)
+        self.assertIn('<link rel="icon" href="favicon.ico">', page)
+        # No signing time recorded, no observation: nothing is invented.
+        (bare,) = site.chains(self.two_releases(), None)
+        self.assertNotIn('class="ago"', site.chain_html(bare, "g", ""))
+        self.assertIn("When this was written:\n", site.task_markdown(bare, "g"))
+
     def test_releases_carry_weights_or_the_revisions_of_releases_from_before(self):
         models = Path(tempfile.mkdtemp())
         (models / "workloads" / "demo").mkdir(parents=True)
@@ -317,7 +336,8 @@ class Chains(unittest.TestCase):
         loaded = {"demo": {"accepted": ["demo/a", "demo/b"], "accepted_sequence": 1, "enforce": False,
                            "releases": {"demo/a": {ONE: "a" * 64}, "demo/b": {ONE: "b" * 64}}}}
         base = {"source_commit": "c" * 40, "os": {"name": "x"}, "images": []}
-        measured = {"demo/a": dict(base, model_revisions=["d" * 40]), "demo/b": dict(base, weights={"w": {"repository": "r"}})}
+        measured = {"demo/a": dict(base, model_revisions=["d" * 40]),
+                    "demo/b": dict(base, weights={"w": {"repository": "r"}}, signed_at="2026-12-02T00:00:00Z")}
         original = site.live.load_models
         site.live.load_models = lambda _: loaded
         try:
@@ -327,6 +347,7 @@ class Chains(unittest.TestCase):
         a, b = document["workloads"]["demo"]["accepted"]
         self.assertEqual((a.get("model_revisions"), "weights" in a), (["d" * 40], False))
         self.assertEqual((b.get("weights"), "model_revisions" in b), ({"w": {"repository": "r"}}, False))
+        self.assertEqual((a.get("signed_at"), b.get("signed_at")), (None, "2026-12-02T00:00:00Z"))
 
     def test_multi_domain_app_checks_all_domains_and_lists_them_in_task(self):
         doc = json.loads(json.dumps(DOCUMENT))
