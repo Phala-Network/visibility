@@ -72,7 +72,7 @@ LEVEL_HEADING = {"cryptographic": "Checkable from hardware evidence and signatur
                  "declared": "Stated by Phala; not checkable from outside today"}
 LEVEL_SHORT = {"cryptographic": "checkable", "source": "by reading source", "declared": "on trust"}
 VERDICT = {"match": ("accepted", "runs an accepted release"), "differs": ("unknown", "does not run an accepted release"),
-           "absent": ("absent", "no session at the gateway"), "unobserved": ("untracked", "not observed in this build")}
+           "absent": ("absent", "not serving"), "unobserved": ("untracked", "not observed in this build")}
 STATUS_TEXT = {
     "accepted": "runs a compose of an accepted release",
     "not-accepted": "runs a compose of a release that is not accepted",
@@ -159,9 +159,11 @@ def chains(release_document, live_result):
 
     Each app lists every compose hash the gateway reported for it (`running`) and the accepted releases those hashes
     belong to (`releases`): during a rolling update one app can run two. An app's `verdict` is `match` (every hash it
-    runs is an accepted release's), `differs` (one is not), `absent` (the gateway holds no session for it) or
-    `unobserved` (this build has no live data). The workload's verdict is `match` only when every app's is; otherwise
-    it is the worst of them.
+    runs is an accepted release's), `differs` (one is not), `absent` (the gateway holds no session with it, so it
+    forwards nothing to it: the app is not serving) or `unobserved` (this build has no live data). The workload's
+    verdict looks at its serving apps: `differs` when one of them differs, `match` when all of them match, and
+    `absent` when none is serving. An app that is not serving does not lower the verdict of the ones that are.
+    `served_by` names, for a workload with no serving app, the other workloads whose serving apps offer its models.
 
     `shown` is the releases whose files the page shows, each with the apps seen running it: every accepted release
     some app runs, or, when no app was seen running one, the latest accepted release as declared (no apps). `common`
@@ -190,16 +192,22 @@ def chains(release_document, live_result):
                          "running": [{"compose_hash": h or None, "release": by_hash.get(h)} for h in running],
                          "releases": [by_hash[h] for h in running if h in by_hash],
                          "verdict": verdict, "expected": release_hash(release, app["app_id"])})
-        verdict = next((kind for kind in ("differs", "absent", "unobserved") if any(a["verdict"] == kind for a in apps)), "match")
+        states = {a["verdict"] for a in apps}
+        verdict = ("unobserved" if "unobserved" in states else "differs" if "differs" in states
+                   else "match" if "match" in states else "absent")
         shown = [{"release": entry, "apps": [a["app_id"] for a in apps if entry["release"] in a["releases"]]}
                  for entry in reversed(accepted)]
         shown = [item for item in shown if item["apps"]] or ([{"release": release, "apps": []}] if release else [])
         common = None
-        if apps and verdict == "match" and all(len(a["releases"]) == 1 for a in apps) and len({a["releases"][0] for a in apps}) == 1:
+        if apps and states == {"match"} and all(len(a["releases"]) == 1 for a in apps) and len({a["releases"][0] for a in apps}) == 1:
             common = shown[0]["release"]
         out.append({"workload": name, "models": workload["models"], "apps": apps, "verdict": verdict,
                     "accepted_sequence": workload["accepted_sequence"], "release": release, "shown": shown, "common": common,
                     "observed_at": (live_result or {}).get("observed_at")})
+    serving = {chain["workload"]: chain["models"] for chain in out if any(a["verdict"] == "match" for a in chain["apps"])}
+    for chain in out:
+        chain["served_by"] = ({model: sorted(name for name, models in serving.items() if model in models) for model in chain["models"]}
+                              if chain["verdict"] == "absent" else {})
     return out
 
 
@@ -249,7 +257,8 @@ def task_markdown(chain, gateway):
             if missing:
                 seen += "; no accepted release matched app " + ", ".join(f"`{short_id(a)}`" for a in missing)
         else:
-            seen = f"which release the CVMs run is unknown; the latest accepted is `{shown[0]['release']['release']}`"
+            seen = ("no app was serving, so the gateway reported no hash" if chain["verdict"] == "absent"
+                    else "which release the CVMs run is unknown") + f"; the latest accepted is `{shown[0]['release']['release']}`"
         lines += [f"4. For each release in that list (when this was written, {seen}), download its assets into a directory of their own with "
                   f"`gh release download TAG -R {repository} -D DIR` and verify `measurements.json` there: `gh attestation verify "
                   f"measurements.json -R {repository} --cert-identity {MODELS_URL}/.github/workflows/release-publish.yml@refs/tags/TAG "
@@ -292,7 +301,7 @@ def task_markdown(chain, gateway):
               else "When this was written:"]
     for app in chain["apps"]:
         if app["verdict"] in ("absent", "unobserved"):
-            seen = {"absent": "the gateway held no session for it", "unobserved": "no live observation was available"}[app["verdict"]]
+            seen = {"absent": "the gateway held no session with it: it was not serving", "unobserved": "no live observation was available"}[app["verdict"]]
         else:
             seen = "the gateway reported " + ", ".join(
                 f"`{item['compose_hash']}` (" + (f"release `{item['release']}`" if item["release"] else
@@ -538,7 +547,7 @@ button.primary:hover{filter:brightness(.94);background:var(--lime);border-color:
 .chain{list-style:none;margin:14px 0 6px;padding:0}.chain>li{position:relative;margin:0;padding:0 0 18px 28px;border-left:2px solid var(--line);margin-left:8px}
 .chain>li:last-child{border-left-color:transparent;padding-bottom:4px}
 .chain>li::before{content:"";position:absolute;left:-9px;top:3px;width:14px;height:14px;border-radius:50%;background:var(--card);border:2px solid var(--muted)}
-.chain>li.ok::before{border-color:var(--ok);background:var(--ok)}.chain>li.bad::before{border-color:var(--bad);background:var(--bad)}.chain>li.part::before{border-color:var(--warn);background:color-mix(in srgb,var(--warn) 25%,var(--card))}
+.chain>li.ok::before{border-color:var(--ok);background:var(--ok)}.chain>li.bad::before{border-color:var(--bad);background:var(--bad)}.chain>li.part::before{border-color:var(--warn);background:color-mix(in srgb,var(--warn) 25%,var(--card))}.chain>li.idle::before{border-color:var(--muted);background:var(--card)}
 .chain h4{font-size:14.5px;margin:0 0 3px;letter-spacing:0;text-transform:none;color:var(--fg)}.chain p{margin:3px 0;font-size:13.5px}.chain .how{color:var(--muted);font-size:12.5px}
 .chain table{margin-top:8px;font-size:13px}
 .cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:14px;margin:16px 0 0}
@@ -779,7 +788,7 @@ def changes_html(revisions, current, base):
     return f'<ol class="changes">{"".join(shown)}</ol>{more}'
 
 
-VERDICT_ONE = {"match": ("accepted", "matches"), "differs": ("unknown", "differs"), "absent": ("absent", "no session"),
+VERDICT_ONE = {"match": ("accepted", "matches"), "differs": ("unknown", "differs"), "absent": ("absent", "not serving"),
                "unobserved": ("untracked", "not observed")}
 
 
@@ -791,6 +800,9 @@ def chain_html(chain, gateway, base):
     code = lambda value: f"<code>{html.escape(value)}</code>"  # noqa: E731
     short = lambda value: f'<code class="hash" title="{html.escape(value)}">{html.escape(value[:12])}</code>' if value else "none"  # noqa: E731
     good = sum(app["verdict"] == "match" for app in chain["apps"])
+    idle = sum(app["verdict"] == "absent" for app in chain["apps"])
+    serving = len(chain["apps"]) - idle
+    counted = (f"{good} of {serving} serving" if serving else "none serving") + (f", {idle} not serving" if idle and serving else "")
     steps = []
 
     def endpoint_cell(app):
@@ -810,18 +822,34 @@ def chain_html(chain, gateway, base):
     rows = "".join(f'<tr><td>{short(app["app_id"])}</td><td>{endpoint_cell(app)}</td><td>{runs_cell(app)}</td>'
                    f'<td>{short(app["expected"])}</td><td><span class="status {VERDICT_ONE[app["verdict"]][0]}">'
                    f'{VERDICT_ONE[app["verdict"]][1]}</span></td></tr>' for app in chain["apps"])
-    state = "ok" if chain["verdict"] == "match" else "bad" if chain["verdict"] == "differs" else "part"
-    note = "" if chain["verdict"] in ("match", "unobserved") else (
-        " Until a CVM is redeployed from an accepted release, the steps below describe what it should run, not what it runs.")
+    state = {"match": "ok", "differs": "bad", "absent": "idle", "unobserved": "part"}[chain["verdict"]]
+    note = ""
+    if idle and serving:
+        note += (" An app that is not serving has no session at the gateway, so the gateway forwards nothing to it; "
+                 "it says nothing against the ones that serve.")
+    elif idle:
+        note += " The gateway holds no session with them, so it forwards nothing to them."
+    if chain["verdict"] == "differs":
+        note += " Until that CVM is redeployed from an accepted release, the steps below describe what it should run, not what it runs."
     if shown and not shown[0]["apps"]:
-        note += (f" Which release the CVMs run is unknown; the steps below show the latest accepted release, "
-                 f"{code(shown[0]['release']['release'])}, as declared.")
+        note += (" The steps below show the latest accepted release, " if chain["verdict"] == "absent" else
+                 " Which release the CVMs run is unknown; the steps below show the latest accepted release, ")
+        note += f"{code(shown[0]['release']['release'])}, as declared."
     elif shown and not chain["common"]:
-        note += " The apps do not all run one release, so each release below holds only for the apps listed with it."
-    steps.append((state, "Each app's CVM runs the compose of the accepted release",
-                  f"{good} of {len(chain['apps'])} do. The gateway verifies each CVM's hardware quote, which carries the hash of the "
-                  f"compose it runs; the accepted release says which hash it should be.{note}"
-                  '<div class="scroll"><table><thead><tr><th>App</th><th>Endpoint</th><th>Runs</th><th>Latest accepted</th><th>Status</th></tr></thead>'
+        note += " Each release below holds only for the apps listed with it."
+    by_workload = {}
+    for model, names in chain.get("served_by", {}).items():
+        for name in names:
+            by_workload.setdefault(name, []).append(model)
+    elsewhere = "; ".join(", ".join(code(model) for model in models) + f" by workload {code(name)}"
+                          for name, models in by_workload.items())
+    if elsewhere:
+        note += f" Served now: {elsewhere}."
+    steps.append((state, "Each serving app's CVM runs the compose of an accepted release",
+                  (f"{good} of {serving} serving apps do. The gateway verifies each CVM's hardware quote, which carries the "
+                   "hash of the compose it runs; the accepted release says which hash it should be." if serving
+                   else "No app of this workload is serving.") + note
+                  + '<div class="scroll"><table><thead><tr><th>App</th><th>Endpoint</th><th>Runs</th><th>Latest accepted</th><th>Status</th></tr></thead>'
                   f"<tbody>{rows}</tbody></table></div>",
                   f"<code>curl -s --pinnedpubkey sha256//ATTESTED_KEY {html.escape(gateway)}/v1/aci/sessions</code> after verifying the gateway, and "
                   f"<code>python3 tools/render.py hash {html.escape(key)}</code> at the release tag."))
@@ -892,7 +920,7 @@ def chain_html(chain, gateway, base):
                     f'<span class="run-sub">{html.escape(models[0])} +{len(models) - 1} more models</span></span></span>')
         models_block = '<div class="models-wrap">' + "".join(code(model) for model in models) + "</div>"
     return (f'<details class="run" id="run-{html.escape(key)}"><summary>'
-            f'{headline}<span>{good} of {len(chain["apps"])} apps</span>'
+            f'{headline}<span>{counted}</span>'
             f'<span class="status {kind}">{verdict}</span><span class="rel">{tag}{signed}</span></summary>'
             f'<div class="inside">{models_block}<ol class="chain">{items}</ol><p><button type="button" data-copy="task-{html.escape(key)}">'
             f'Copy this check for your agent</button> <a href="{base}tasks/{html.escape(key)}.md">tasks/{html.escape(key)}.md</a></p>'
@@ -906,10 +934,14 @@ def running_html(release_document, live_result, base):
     parts = []
     if found:
         good = sum(chain["verdict"] == "match" for chain in found)
+        idle = sum(chain["verdict"] == "absent" for chain in found)
+        summary = f"{good} of {len(found) - idle} serving workloads run an accepted release on every serving CVM"
+        if idle:
+            summary += f"; {idle} {'is' if idle == 1 else 'are'} not serving"
         rows = "".join(chain_html(chain, gateway, base) for chain in found)
-        parts.append(f'<div class="card runs"><div class="runhead"><span>Workload / Model</span><span>Apps matched</span>'
+        parts.append(f'<div class="card runs"><div class="runhead"><span>Workload / Model</span><span>Apps</span>'
                      f'<span>Status</span><span>Accepted release</span></div>{rows}</div>'
-                     f'<p class="note">{good} of {len(found)} tracked models run an accepted release on every CVM. Open a row for its evidence.</p>')
+                     f'<p class="note">{summary}. Open a row for its evidence.</p>')
     else:
         parts.append('<div class="card"><p class="note">No release data is included in this build.</p></div>')
     if live_result:
