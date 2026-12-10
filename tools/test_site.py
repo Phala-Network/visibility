@@ -168,7 +168,7 @@ class Chains(unittest.TestCase):
                                    "compose_hash": "9" * 64})
         return result
 
-    def test_each_app_gets_a_verdict_and_the_workload_the_worst_of_them(self):
+    def test_each_app_gets_a_verdict_and_the_workload_one_from_its_serving_apps(self):
         (chain,) = site.chains(DOCUMENT, self.live())
         self.assertEqual({app["app_id"]: app["verdict"] for app in chain["apps"]}, {ONE: "match", TWO: "differs", THREE: "absent"})
         self.assertEqual({app["app_id"]: app["expected"] for app in chain["apps"]}, {ONE: "a" * 64, TWO: "b" * 64, THREE: None})
@@ -184,9 +184,9 @@ class Chains(unittest.TestCase):
         self.assertNotIn('<details class="run" id="run-demo" open', page)  # a row opens only when asked to
         row = page[page.index('id="run-demo"'):page.index("</details>", page.index('id="run-demo"'))]
         self.assertIn("demo/&lt;model&gt;", row)
-        self.assertIn("1 of 3 apps", row)
+        self.assertIn("1 of 2 serving, 1 not serving", row)
         self.assertIn("does not run an accepted release", row)
-        for value in ("9" * 12, "b" * 12, "two.example.com", "no session", "1 of 2 also carry a verified build attestation"):
+        for value in ("9" * 12, "b" * 12, "two.example.com", "not serving", "1 of 2 also carry a verified build attestation"):
             self.assertIn(value, row)
         self.assertIn('data-copy="task-demo"', row)
         box = page[page.index('id="agent"'):page.index("</section>", page.index('id="agent"'))]
@@ -198,7 +198,7 @@ class Chains(unittest.TestCase):
         many["workloads"]["other"] = dict(many["workloads"]["demo"], apps=[{"app_id": ONE, "kms": "base", "domains": ["demo.example.com"]}])
         page = site.page(site.working_files(), None, [], release_document=many, live_result=self.live())
         self.assertEqual(page.count('<details class="run"'), 2)
-        self.assertIn("1 of 2 tracked models run an accepted release on every CVM", page)
+        self.assertIn("1 of 2 serving workloads run an accepted release on every serving CVM.", page)
 
     def test_a_task_gives_an_agent_everything_it_needs_and_no_verdict_to_trust(self):
         (chain,) = site.chains(DOCUMENT, self.live())
@@ -252,8 +252,13 @@ class Chains(unittest.TestCase):
         (chain,) = site.chains(self.two_releases(), {"sessions": [], "observed_at": "t", "gateway": "g"})
         self.assertEqual(self.shown(chain), [("demo/2026-12-02", [])])
         self.assertIsNone(chain["common"])
-        self.assertIn("Which release the CVMs run is unknown", site.chain_html(chain, "https://gateway.example.com", ""))
-        self.assertIn("which release the CVMs run is unknown", site.task_markdown(chain, "https://gateway.example.com"))
+        self.assertEqual(chain["verdict"], "absent")
+        row = site.chain_html(chain, "https://gateway.example.com", "")
+        self.assertIn("No app of this workload is serving.", row)
+        self.assertIn('<span class="status absent">not serving</span>', row)
+        self.assertIn('<li class="idle">', row)
+        self.assertNotIn("Until that CVM is redeployed", row)
+        self.assertIn("no app was serving, so the gateway reported no hash", site.task_markdown(chain, "https://gateway.example.com"))
         (unobserved,) = site.chains(self.two_releases(), None)
         self.assertIn("Which release the CVMs run is unknown", site.chain_html(unobserved, "g", ""))
 
@@ -299,15 +304,36 @@ class Chains(unittest.TestCase):
                       "the compose hash of app `111111111111…` matches `demo/2026-12-01`", task)
         self.assertIn("Release demo/2026-12-02 is signed", site.chain_html(chain, "g", ""))
 
-    def test_one_matching_app_does_not_speak_for_an_app_without_a_session(self):
+    def test_an_app_that_is_not_serving_does_not_lower_the_ones_that_serve_nor_take_their_release(self):
         doc = json.loads(json.dumps(DOCUMENT))
         doc["workloads"]["demo"]["apps"] = doc["workloads"]["demo"]["apps"][:2]
         (chain,) = site.chains(doc, LIVE)  # ONE runs A; TWO has no session
-        self.assertEqual(chain["verdict"], "absent")
-        self.assertIsNone(chain["common"])
+        self.assertEqual(chain["verdict"], "match")
+        self.assertEqual({app["app_id"]: app["verdict"] for app in chain["apps"]}, {ONE: "match", TWO: "absent"})
+        self.assertIsNone(chain["common"])  # the release is ONE's; nothing is said of what TWO holds
         self.assertEqual(self.shown(chain), [("demo/2026-12-01", [ONE])])
         self.assertIn("no accepted release matched app `222222222222…`", site.task_markdown(chain, "g"))
-        self.assertIn("matches this release", site.chain_html(chain, "g", ""))
+        row = site.chain_html(chain, "g", "")
+        self.assertIn("matches this release", row)
+        self.assertIn("1 of 1 serving, 1 not serving", row)
+        self.assertIn('<span class="status accepted">runs an accepted release</span>', row)
+        self.assertIn('<li class="ok">', row)
+        self.assertIn("the gateway forwards nothing to it", row)
+
+    def test_a_workload_with_no_serving_app_says_which_workload_serves_its_models(self):
+        doc = json.loads(json.dumps(DOCUMENT))
+        idle = doc["workloads"]["demo"]
+        idle["apps"] = [{"app_id": THREE, "kms": "fast-eth", "domains": ["three.example.com"]}]
+        doc["workloads"]["cohost"] = dict(json.loads(json.dumps(DOCUMENT["workloads"]["demo"])),
+                                          models=["demo/<model>", "other/model"],
+                                          apps=[{"app_id": ONE, "kms": "base", "domains": ["demo.example.com"]}])
+        chains = {chain["workload"]: chain for chain in site.chains(doc, LIVE)}
+        self.assertEqual((chains["demo"]["verdict"], chains["cohost"]["verdict"]), ("absent", "match"))
+        self.assertEqual(chains["demo"]["served_by"], {"demo/<model>": ["cohost"]})
+        self.assertEqual(chains["cohost"]["served_by"], {})
+        self.assertIn("Served now: <code>demo/&lt;model&gt;</code> by workload <code>cohost</code>.", site.chain_html(chains["demo"], "g", ""))
+        page = site.page(site.working_files(), None, [], release_document=doc, live_result=LIVE)
+        self.assertIn("1 of 1 serving workloads run an accepted release on every serving CVM; 1 is not serving.", page)
 
     def test_times_come_from_the_observation_and_the_signature_log(self):
         self.assertEqual(site.signed_time([{"verificationResult": {"verifiedTimestamps": [
