@@ -23,11 +23,14 @@ The gateway CVM runs the app-compose of a published gateway release. That compos
 4. `evidence.event_log` is a JSON string holding a list of events. Replay them into RTMR0-3 (each event extends its register `imr`: new = SHA-384(old || digest)) and compare with the quote. For each RTMR3 event also check that its `digest` is SHA-384 of `event_type` as 4 bytes little-endian, `:`, the `event` name, `:` and the bytes of `event_payload` (hex); only then is the payload bound to the quote. The event format is dstack's; a port is in the gateway repository at clients/verifier-ts/src/dstack-event-log.ts.
 5. Check that SHA-256 of `evidence.app_compose` equals the compose-hash event.
 6. Find the gateway release (tags gateway-stable-* and gateway-rapid-*, earlier gateway-prod-*; `gh release list -R Dstack-TEE/private-ai-gateway`) whose measurements.json `app.compose_hash` equals the compose-hash event. Then compare: `app.app_id` with the app-id event; `kms.ca_public_key` with `id` in the key-provider event, whose payload is hex-encoded JSON; `os.image_hash` with the os-image-hash event; `os.mrtd` and `os.rtmr0`-`rtmr2` with the quote; `tls` for the hostname with the TLS key. The gateway's own tool compares measurements only, not the quote, the nonce or the TLS key: https://github.com/Dstack-TEE/private-ai-gateway/blob/main/docs/gateway-measurements.md
+7. Check that the release's files are the ones it published: `gh release verify TAG -R Dstack-TEE/private-ai-gateway`, then `gh release verify-asset TAG FILE -R Dstack-TEE/private-ai-gateway` for measurements.json, app_compose.json and docker-compose.yml. GitHub signs this attestation for an immutable release; it names the tag, its commit and each asset's SHA-256. `gh attestation verify` finds nothing for these files, because they are not build outputs.
+8. Check the launcher image's build provenance: `gh attestation verify oci://LAUNCHER_IMAGE --repo redpill-ai/private-ai-launcher --signer-workflow redpill-ai/private-ai-launcher/.github/workflows/build-image.yml --deny-self-hosted-runners`, with LAUNCHER_IMAGE the `app.launcher_image` of measurements.json.
+9. The gateway project's own verifier runs the quote, nonce and TLS-key checks in one command: `pap verify https://inference.phala.com --accept-compose COMPOSE_HASH` (https://github.com/Dstack-TEE/private-ai-gateway/blob/main/docs/quickstart.md). Use it to cross-check your own result, not in place of it.
 
 **Limits**
 
-- The release assets are attached by a maintainer and are not signed; `gh attestation verify` finds nothing for them.
-- The launcher image is built reproducibly but carries no build attestation yet; checking it means rebuilding it.
+- The release attestation shows that the files are the ones the release published. It does not show how their values were produced: a maintainer extracts them from an attestation report and attaches them. Releases published before immutable releases were enabled (gateway-prod-2026-11-21 and earlier, and gateway-rapid-2026-12-01) have none.
+- The launcher's build provenance names the source that built the image. Checking that the image is exactly what that source builds means rebuilding it.
 
 ## `gateway/tee-only-hostname`
 
