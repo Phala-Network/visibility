@@ -97,10 +97,30 @@ def signed_measurements(tag):
                        check=True, capture_output=True)
         signer = f"{MODELS_URL}/.github/workflows/release-publish.yml@refs/tags/{tag}"
         result = subprocess.run(["gh", "attestation", "verify", str(path), "-R", repository, "--cert-identity", signer,
-                                 "--deny-self-hosted-runners"], capture_output=True)
+                                 "--deny-self-hosted-runners", "--format", "json"], capture_output=True)
         if result.returncode:
             raise SystemExit(f"{tag}: measurements.json carries no valid signature by {signer}")
-        return json.loads(path.read_text())
+        return dict(json.loads(path.read_text()), signed_at=signed_time(json.loads(result.stdout)))
+
+
+def signed_time(verified):
+    """When a verified signature entered the public transparency log, as UTC `YYYY-MM-DDTHH:MM:SSZ`, or None."""
+    stamps = [stamp["timestamp"] for item in verified
+              for stamp in item.get("verificationResult", {}).get("verifiedTimestamps") or [] if stamp.get("timestamp")]
+    if not stamps:
+        return None
+    return min(datetime.datetime.fromisoformat(stamp).astimezone(datetime.timezone.utc) for stamp in stamps).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def utc_text(stamp):
+    """`2026-12-09T01:34:39Z` as `2026-12-09 01:34 UTC`."""
+    return f"{stamp[:10]} {stamp[11:16]} UTC"
+
+
+def ago(stamp, stale=None):
+    """An empty element the page's script fills with how long ago STAMP was; past STALE seconds it marks its parent."""
+    limit = f' data-stale="{stale}"' if stale else ""
+    return f'<span class="ago" data-at="{html.escape(stamp)}"{limit}></span>'
 
 
 def releases(models, measurements=signed_measurements):
@@ -115,8 +135,8 @@ def releases(models, measurements=signed_measurements):
                      "apps": [{"app_id": app_id, "compose_hash": digest} for app_id, digest in sorted(workload["releases"][tag].items())],
                      "source_commit": measured["source_commit"], "os": measured["os"], "images": measured["images"]}
             # A release that declares its weights lists them with their manifests; one from before lists bare revisions.
-            for field in ("weights", "model_revisions"):
-                if field in measured:
+            for field in ("weights", "model_revisions", "signed_at"):
+                if measured.get(field):
                     entry[field] = measured[field]
             accepted.append(entry)
         out[name] = {
@@ -178,7 +198,8 @@ def chains(release_document, live_result):
         if apps and verdict == "match" and all(len(a["releases"]) == 1 for a in apps) and len({a["releases"][0] for a in apps}) == 1:
             common = shown[0]["release"]
         out.append({"workload": name, "models": workload["models"], "apps": apps, "verdict": verdict,
-                    "accepted_sequence": workload["accepted_sequence"], "release": release, "shown": shown, "common": common})
+                    "accepted_sequence": workload["accepted_sequence"], "release": release, "shown": shown, "common": common,
+                    "observed_at": (live_result or {}).get("observed_at")})
     return out
 
 
@@ -267,7 +288,8 @@ def task_markdown(chain, gateway):
                          "report its weights as pinned by revision only, and note any file check the compose itself makes.")
     else:
         lines.append("4. The list held no release when this was written. If it still holds none, report that nothing is accepted.")
-    lines += ["", "When this was written:"]
+    lines += ["", f"When this was written (the gateway was read at {chain['observed_at']}):" if chain.get("observed_at")
+              else "When this was written:"]
     for app in chain["apps"]:
         if app["verdict"] in ("absent", "unobserved"):
             seen = {"absent": "the gateway held no session for it", "unobserved": "no live observation was available"}[app["verdict"]]
@@ -505,7 +527,7 @@ button.primary:hover{filter:brightness(.94);background:var(--lime);border-color:
 .run-title{display:flex;align-items:flex-start;gap:8px;min-width:0}
 .run-title::before{content:"▸";flex:0 0 auto;width:14px;color:var(--muted);margin-top:1px;transition:transform .15s}.run[open]>summary .run-title::before{transform:rotate(90deg)}
 .run-title b{display:block;font-size:14.5px;overflow-wrap:anywhere}.run-sub{display:block;font-size:12.5px;color:var(--muted);font-weight:400;margin-top:2px;overflow-wrap:anywhere}
-.run>summary .status{justify-self:start}.run>summary .rel{color:var(--muted);overflow-wrap:anywhere}.run .inside{padding:8px 22px 20px 42px;border-top:1px solid var(--line);background:color-mix(in srgb,var(--band) 35%,var(--card))}
+.observed{color:var(--muted);font-size:13px;margin:6px 0 0}.observed .late{display:none}.observed.stale{color:var(--warn)}.observed.stale .late{display:inline}.run>summary .rel .ago{display:block;font-size:12px;margin-top:2px}.run>summary .status{justify-self:start}.run>summary .rel{color:var(--muted);overflow-wrap:anywhere}.run .inside{padding:8px 22px 20px 42px;border-top:1px solid var(--line);background:color-mix(in srgb,var(--band) 35%,var(--card))}
 .models-wrap{display:flex;flex-wrap:wrap;gap:6px;margin:10px 0 4px}.models-wrap code{font-size:12px;padding:2px 7px}
 .domains-list{margin-top:4px}.domains-list summary{font-size:12px;color:var(--muted)}.domains-list div{display:flex;flex-wrap:wrap;gap:4px 8px;margin-top:4px;font-size:12px}
 @media(max-width:780px){.runhead{display:none}.run>summary{grid-template-columns:1fr}.run .inside{padding:8px 16px 18px}}
@@ -624,6 +646,15 @@ SCRIPT = """<script>
       navigator.clipboard.writeText(document.getElementById(button.dataset.copy).textContent)
         .then(function () { say("Copied"); }, function () { say("Copy failed: use the link"); });
     });
+  });
+  document.querySelectorAll(".ago[data-at]").forEach(function (el) {
+    var seconds = (Date.now() - Date.parse(el.dataset.at)) / 1000;
+    if (!(seconds >= 0)) { return; }
+    var minutes = Math.round(seconds / 60), hours = Math.round(seconds / 3600), days = Math.round(seconds / 86400);
+    var text = minutes < 90 ? minutes + (minutes === 1 ? " minute" : " minutes")
+      : hours < 48 ? hours + " hours" : days + " days";
+    el.textContent = el.dataset.stale ? text + " ago, at " : "signed " + text + " ago";
+    if (el.dataset.stale && seconds > Number(el.dataset.stale)) { el.parentNode.classList.add("stale"); }
   });
   function show() {
     var target = location.hash.length > 1 && document.getElementById(decodeURIComponent(location.hash.slice(1)));
@@ -803,7 +834,10 @@ def chain_html(chain, gateway, base):
             whose = "The compose hash of app " + ", ".join(short(a) for a in item["apps"]) + " matches this release. "
         steps.append(("ok", title,
                       f'{whose}<a href="{html.escape(release["url"])}">{code(release["release"])}</a>, built from commit '
-                      f'{code(release["source_commit"][:12])}. Accepted list sequence {chain["accepted_sequence"]}. '
+                      f'{code(release["source_commit"][:12])}. '
+                      + (f'Signed {utc_text(release["signed_at"])}, the time its signature entered the public transparency log. '
+                         if release.get("signed_at") else "")
+                      + f'Accepted list sequence {chain["accepted_sequence"]}. '
                       "Both signatures were verified when this page was built.",
                       "<code>gh attestation verify measurements.json</code> with the release workflow's identity at that tag."))
         rows, attested = [], 0
@@ -848,6 +882,7 @@ def chain_html(chain, gateway, base):
         tag = " ".join(code(item["release"]["release"]) for item in shown)
     else:
         tag = code(shown[0]["release"]["release"]) if shown else "none accepted"
+    signed = ago(shown[0]["release"]["signed_at"]) if len(shown) == 1 and shown[0]["release"].get("signed_at") else ""
     models = chain["models"]
     if len(models) == 1:
         headline = f'<span class="run-title"><span><b>{html.escape(models[0])}</b><span class="run-sub">workload {html.escape(key)}</span></span></span>'
@@ -858,7 +893,7 @@ def chain_html(chain, gateway, base):
         models_block = '<div class="models-wrap">' + "".join(code(model) for model in models) + "</div>"
     return (f'<details class="run" id="run-{html.escape(key)}"><summary>'
             f'{headline}<span>{good} of {len(chain["apps"])} apps</span>'
-            f'<span class="status {kind}">{verdict}</span><span class="rel">{tag}</span></summary>'
+            f'<span class="status {kind}">{verdict}</span><span class="rel">{tag}{signed}</span></summary>'
             f'<div class="inside">{models_block}<ol class="chain">{items}</ol><p><button type="button" data-copy="task-{html.escape(key)}">'
             f'Copy this check for your agent</button> <a href="{base}tasks/{html.escape(key)}.md">tasks/{html.escape(key)}.md</a></p>'
             f'<script type="text/plain" id="task-{html.escape(key)}">{task}</script></div></details>')
@@ -975,14 +1010,20 @@ def page(files, revision, revisions, base="", release_document=None, live_result
                               f'<a href="{base}">latest revision</a>.</div>')
     markdown = page_markdown(files, revision, release_document if latest else None, live_result if latest else None,
                              repo_releases if latest else None)
+    observed = ""
+    if latest and live_result and live_result.get("observed_at"):
+        at = live_result["observed_at"]
+        observed = (f'<p class="observed">The gateway was read {ago(at, stale=7200)}<time datetime="{html.escape(at)}">{utc_text(at)}</time>.'
+                    '<span class="late"> That is more than two hours ago: the hourly refresh has not run, so this may be out of date.</span></p>')
     step_running = (f'<div class="step" id="running"><div><h2>What is running now</h2><p>Whether each model runs '
-                    'what Phala accepted. Open a row for the evidence, down to the source of its images, and a check to hand to your agent.</p></div></div>'
+                    'what Phala accepted. Open a row for the evidence, down to the source of its images, and a check to hand to your agent.</p>'
+                    f'{observed}</div></div>'
                     f"{running}") if latest else ""
     nav_links = (('<a href="#running">Running now</a>' if latest else '')
                  + '<a href="#claims">Claims</a><a href="#changes">Changes</a><a href="#flows">How it works</a><a href="#repos">Repositories</a>')
     return f"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>{html.escape(TITLE)}</title><style>{CSS}</style></head>
+<title>{html.escape(TITLE)}</title><link rel="icon" href="{base}favicon.ico"><style>{CSS}</style></head>
 <body>
 <div class="bar"><a class="brand" href="{base or './'}">{LOGO}<span>Confidential inference</span></a>
 <nav class="nav" aria-label="Page sections">{nav_links}</nav>
@@ -1108,7 +1149,7 @@ def repo_page(repo, files, release_document, repo_releases=None):
                     f'<div class="body pad">{releases_html(release_document)}</div></section>')
     return f"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>{html.escape(name)} · {TITLE}</title><style>{CSS}</style></head>
+<title>{html.escape(name)} · {TITLE}</title><link rel="icon" href="../favicon.ico"><style>{CSS}</style></head>
 <body>
 <div class="bar"><a class="brand" href="../">{LOGO}<span>Confidential inference</span></a>
 <div class="bar-right"><button class="theme-btn" id="theme-toggle" type="button" aria-label="Toggle theme">Theme</button></div></div>
@@ -1171,6 +1212,7 @@ def build(out, models=None, live_path=None, revisions=None, root=ROOT, repo_rele
         for index, revision in enumerate(revisions)]}, indent=2) + "\n")
     for name in ("claims.json", "repos.json"):
         shutil.copyfile(spec.SPEC / name, out / name)
+    shutil.copyfile(Path(__file__).resolve().parent / "favicon.ico", out / "favicon.ico")
     if release_document:
         (out / "releases.json").write_text(json.dumps(release_document, indent=2) + "\n")
     if live_result:
