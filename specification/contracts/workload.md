@@ -114,7 +114,7 @@ For each image, a release records either a build attestation that was verified, 
 
 **Check**
 
-1. For an image with a recorded provenance: `gh attestation verify oci://REPOSITORY@DIGEST -R RECORDED_REPOSITORY --deny-self-hosted-runners`, with the three values from that image's entry.
+1. For an image with a recorded provenance: `gh attestation verify oci://REPOSITORY@DIGEST -R RECORDED_REPOSITORY --cert-identity https://github.com/RECORDED_REPOSITORY/WORKFLOW@REF --deny-self-hosted-runners`, with the values from that image's entry and its `provenance`, and check that the commit the signature names equals `provenance.commit`. Without `--cert-identity`, any workflow in that repository would pass.
 
 **Limits**
 

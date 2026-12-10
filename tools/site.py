@@ -203,7 +203,7 @@ def task_markdown(chain, gateway):
              "it reports; the gateway, not you, verifies each of these CVMs' own quote (claim `workload/compose-in-accepted-release`).", "",
              f"1. Verify the gateway, following the checks of claim `gateway/measured-compose` in {SELF_URL} (specification/claims.json). "
              "In short: fetch `" + gateway + "/v1/aci/attestation?nonce=NONCE` with a nonce you chose (32 random bytes in hex) and save it as "
-             "`att.json`; verify the TDX quote with its collateral, for example with `pip install dcap-qvl` and `python3 -c \"import asyncio,json,dcap_qvl; "
+             "`att.json`; verify the TDX quote with its collateral, for example in a virtual environment (`python3 -m venv v && v/bin/pip install dcap-qvl`) with `v/bin/python -c \"import asyncio,json,dcap_qvl; "
              "q=bytes.fromhex(json.load(open('att.json'))['attestation']['evidence']['quote']); "
              "print(asyncio.run(dcap_qvl.get_collateral_and_verify(q)).status)\"` (it fetches the collateral from Intel; the collateral is "
              "signed by Intel, so any source of it will do); check the nonce, the event log and the gateway release as the claim says; and "
@@ -215,7 +215,7 @@ def task_markdown(chain, gateway):
              f"3. Get the accepted list: `accepted-releases.json` at the root of the default branch of {MODELS_URL}; the releases of this workload are under `workloads.{name}`. Verify the file: "
              f"`gh attestation verify accepted-releases.json -R {repository} --cert-identity "
              f"{MODELS_URL}/.github/workflows/accepted-releases.yml@refs/heads/main --deny-self-hosted-runners`. It prints nothing unless "
-             "its output is a terminal: exit status 0 means verified. Add `--format json --jq '.[0].verificationResult.signature.certificate.sourceRepositoryDigest'` "
+             "its output is a terminal: exit status 0 means verified. Add `--format json --jq '.[].verificationResult.signature.certificate.sourceRepositoryDigest'` "
              "to see the commit it signed. `enforce` says whether the gateway may refuse a CVM of these models that runs no accepted release; "
              "the steps below do not depend on it."]
     if shown:
@@ -238,8 +238,11 @@ def task_markdown(chain, gateway):
                   f"cannot). Then run `python3 tools/render.py hash {name}`. Each "
                   "hash must equal that app's `compose_hash` in `measurements.json`, and the SHA-256 of the release asset `app-compose.<app_id>.json` (`sha256sum`, or `shasum -a 256` on macOS).",
                   "6. For each app, compare every hash from step 2 with the hashes the releases give that app. An equal hash means the "
-                  "session's compose hash matches that release; what a release states holds only for the apps whose hash matches it.",
-                  "7. The images in `measurements.json` must be exactly the `image:` references of each app's compose. For every image that "
+                  "session's compose hash matches that release; what a release states holds only for the apps whose hash matches it. The "
+                  "app-compose's `key_provider_id`, covered by that hash, names the KMS: it equals the session's "
+                  "`claims.extra.kms_root_ca_public_key` and that KMS's `root_ca_public_key` in `tools/kms.json` of the repository.",
+                  "7. The images in `measurements.json` must be exactly the images of each app's compose: its `image:` lines refer to `x-…-image` "
+                  "anchors, which hold the references, and a Docker Hub short name such as `haproxy:TAG` is `docker.io/library/haproxy`. For every image that "
                   "has a `provenance`, verify its build: `gh attestation verify oci://REPOSITORY@DIGEST -R PROVENANCE_REPOSITORY --cert-identity "
                   "https://github.com/PROVENANCE_REPOSITORY/WORKFLOW@REF --deny-self-hosted-runners`, with REPOSITORY and DIGEST from the image's "
                   "entry and PROVENANCE_REPOSITORY, WORKFLOW and REF from its `provenance`. The commit the signature names (as in step 3) must equal "
@@ -253,7 +256,8 @@ def task_markdown(chain, gateway):
                          "`python3 -c \"import json,itertools; c=json.load(open('app-compose.APP_ID.json'))['docker_compose_file'].split(chr(10)); "
                          "i=c.index('  weights-NAME:'); print(chr(10).join(l[6:] for l in itertools.takewhile(lambda l: l.startswith(' '*6), c[i+2:])))\" | shasum -a 256`. "
                          "Rebuild it: every line's SHA-256 must equal the file at that path in the Hugging Face repository `repository` at `revision` "
-                         "(`https://huggingface.co/REPOSITORY/resolve/REVISION/PATH`). The Hugging Face API lists a large (LFS) file's SHA-256 as its oid; "
+                         "(`https://huggingface.co/REPOSITORY/resolve/REVISION/PATH`). The Hugging Face API "
+                         "(`https://huggingface.co/api/models/REPOSITORY/tree/REVISION?recursive=true`) lists a large (LFS) file's SHA-256 as its `lfs.oid`; "
                          "a small file has only a git SHA-1 there, so download it and hash it. Then read the compose and confirm that the serving "
                          "container's entrypoint runs `sh /etc/weights/check.sh /etc/weights/NAME.sha256 DIRECTORY`, with DIRECTORY ending in "
                          "`snapshots/REVISION`, for every set it loads, and starts the engine with `exec` only after all of them succeed (`&&`); "
@@ -788,7 +792,7 @@ def chain_html(chain, gateway, base):
                   f"compose it runs; the accepted release says which hash it should be.{note}"
                   '<div class="scroll"><table><thead><tr><th>App</th><th>Endpoint</th><th>Runs</th><th>Latest accepted</th><th>Status</th></tr></thead>'
                   f"<tbody>{rows}</tbody></table></div>",
-                  f"<code>curl -s {html.escape(gateway)}/v1/aci/sessions</code> after verifying the gateway, and "
+                  f"<code>curl -s --pinnedpubkey sha256//ATTESTED_KEY {html.escape(gateway)}/v1/aci/sessions</code> after verifying the gateway, and "
                   f"<code>python3 tools/render.py hash {html.escape(key)}</code> at the release tag."))
     for item in shown:
         release = item["release"]
@@ -813,7 +817,7 @@ def chain_html(chain, gateway, base):
         steps.append(("ok", "Its images are pinned by digest",
                       f"{attested} of {total} also carry a verified build attestation, which names the source they were built from. "
                       f'The rest are third-party images.<div class="scroll"><table><thead><tr><th>Image</th><th>Digest</th><th>Provenance</th></tr></thead><tbody>{"".join(rows)}</tbody></table></div>',
-                      "<code>gh attestation verify oci://IMAGE@DIGEST -R SOURCE_REPOSITORY</code>"))
+                      "<code>gh attestation verify oci://IMAGE@DIGEST -R SOURCE_REPOSITORY --cert-identity https://github.com/SOURCE_REPOSITORY/WORKFLOW@REF</code>"))
         weights = release.get("weights")
         if weights:
             download = release["url"].replace("/releases/tag/", "/releases/download/")
