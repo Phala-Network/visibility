@@ -13,11 +13,21 @@ SPEC = importlib.util.spec_from_file_location("visibility_site", Path(__file__).
 site = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(site)
 
+ONE, TWO = "1" * 40, "2" * 40
+
+
+def machine(endpoint, status, digest, release=None, app_id=None, session="s1"):
+    """One classified Phala session, as live.py writes it."""
+    return {"endpoint": endpoint, "session_id": session, "model": None, "status": status, "release": release,
+            "compose_hash": digest, "app_id": app_id}
+
+
 LIVE = {"observed_at": "2026-12-03T00:00:00Z", "gateway": "https://gateway.example.com",
-        "counts": {"accepted": 1, "not-accepted": 0, "unknown": 0, "untracked": 1}, "no_session": ["demo/" + "2" * 40],
-        "sessions": [{"endpoint": "demo.example.com", "model": "demo/<model>", "status": "accepted",
-                      "release": "demo/2026-12-01", "compose_hash": "a" * 64},
-                     {"endpoint": "other.example.com", "model": None, "status": "untracked", "release": None, "compose_hash": None}]}
+        "sessions": [machine("demo.example.com", "accepted", "a" * 64, "demo/2026-12-01", ONE),
+                     machine("other.example.com", "untracked", None)],
+        "models": [{"id": "demo/model-1", "providers": ["elsewhere", "phala"],
+                    "sessions": [machine("demo.example.com", "accepted", "a" * 64, "demo/2026-12-01", ONE)]},
+                   {"id": "other/model", "providers": ["phala"], "sessions": [machine("other.example.com", "untracked", None)]}]}
 
 
 class Rich(unittest.TestCase):
@@ -51,6 +61,11 @@ class Build(unittest.TestCase):
                 self.assertIn(f'href="#contract-{subject}"', page)
                 self.assertIn(f'<dialog id="contract-{subject}">', page)
             self.assertIn("other.example.com", page)
+            for model in ("demo/model-1", "other/model"):  # one check per model, at its ID
+                self.assertIn(f"# Check `{model}`", (out / "tasks" / f"{model}.md").read_text())
+            listing = (out / "llms.txt").read_text()
+            self.assertNotIn(" /", listing)  # no link from the root of the host, which is not the site's root
+            self.assertIn(site.SITE_URL + "tasks/MODEL_ID.md", listing)
             self.assertLess(page.index('id="agent"'), page.index('id="running"'))
             self.assertLess(page.index('id="running"'), page.index('id="claims"'))
             self.assertLess(page.index('id="claims"'), page.index('id="changes"'))
@@ -62,7 +77,15 @@ class Build(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             names, out = self.build(tmp)
             self.assertNotIn("live.json", names)
-            self.assertIn("No release data is included", (out / "index.html").read_text())
+            self.assertIn("No reading of the gateway is included", (out / "index.html").read_text())
+
+    def test_a_model_id_that_cannot_be_a_path_stops_the_build(self):
+        for bad in ("../x", "/etc/x", "a/../b", "a b"):
+            with tempfile.TemporaryDirectory() as tmp:
+                live_path = Path(tmp) / "in.json"
+                live_path.write_text(json.dumps(dict(LIVE, models=[{"id": bad, "providers": ["phala"], "sessions": []}])))
+                with self.assertRaises(SystemExit, msg=bad):
+                    self.build(tmp, live_path=live_path)
 
     def test_the_markdown_copy_holds_the_whole_specification(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -147,7 +170,6 @@ class Build(unittest.TestCase):
         self.assertFalse(site.mentions("Phala-Network/kev", "Phala-Network/kev-other"))
 
 
-ONE, TWO, THREE = "1" * 40, "2" * 40, "3" * 40
 RELEASE = {"release": "demo/2026-12-01", "url": "https://example.com/r",
            "apps": [{"app_id": ONE, "compose_hash": "a" * 64}, {"app_id": TWO, "compose_hash": "b" * 64}],
            "source_commit": "c" * 40, "os": {"name": "dstack-9"}, "model_revisions": ["d" * 40], "images": [
@@ -155,63 +177,115 @@ RELEASE = {"release": "demo/2026-12-01", "url": "https://example.com/r",
                 "provenance": {"repository": "Us/engine", "workflow": ".github/workflows/r.yml", "ref": "refs/tags/v1", "commit": "f" * 40}},
                {"repository": "docker.io/library/plain", "tag": "3", "digest": "sha256:" + "1" * 64, "provenance": None}]}
 DOCUMENT = {"schema": "releases/v1", "source": "s", "workloads": {"demo": {
-    "models": ["demo/<model>"], "accepted_sequence": 3, "enforce": False, "accepted": [RELEASE],
-    "apps": [{"app_id": ONE, "kms": "base", "domains": ["demo.example.com"]},
-             {"app_id": TWO, "kms": "base", "domains": ["two.example.com"]},
-             {"app_id": THREE, "kms": "fast-eth", "domains": ["three.example.com"]}]}}}
+    "accepted_sequence": 3, "enforce": False, "accepted": [RELEASE]}}}
 
 
-class Chains(unittest.TestCase):
+class Models(unittest.TestCase):
     def live(self):
+        """Three models: one on an accepted release and a hash no release produces, one not tracked, one with no machine."""
         result = json.loads(json.dumps(LIVE))
-        result["sessions"].append({"endpoint": "two.example.com", "model": "demo/<model>", "status": "unknown", "release": None,
-                                   "compose_hash": "9" * 64})
+        result["models"][0]["sessions"].append(machine("two.example.com", "unknown", "9" * 64, app_id=TWO))
+        result["models"].append({"id": "idle/model", "providers": ["phala"], "sessions": []})
         return result
 
-    def test_each_app_gets_a_verdict_and_the_workload_one_from_its_serving_apps(self):
-        (chain,) = site.chains(DOCUMENT, self.live())
-        self.assertEqual({app["app_id"]: app["verdict"] for app in chain["apps"]}, {ONE: "match", TWO: "differs", THREE: "absent"})
-        self.assertEqual({app["app_id"]: app["expected"] for app in chain["apps"]}, {ONE: "a" * 64, TWO: "b" * 64, THREE: None})
-        self.assertEqual(chain["verdict"], "differs")
-        self.assertEqual(site.chains(DOCUMENT, None)[0]["verdict"], "unobserved")
-        only_good = json.loads(json.dumps(DOCUMENT))
-        only_good["workloads"]["demo"]["apps"] = only_good["workloads"]["demo"]["apps"][:1]
-        self.assertEqual(site.chains(only_good, self.live())[0]["verdict"], "match")
+    def test_a_model_takes_the_worst_state_of_its_machines_and_is_idle_without_any(self):
+        demo, other, idle = site.model_rows(DOCUMENT, self.live())
+        self.assertEqual((demo["state"], other["state"], idle["state"]), ("unknown", "untracked", "idle"))
+        self.assertEqual([m["endpoint"] for m in demo["machines"]], ["demo.example.com", "two.example.com"])
+        (release,) = demo["releases"]
+        self.assertEqual((release["release"], release["workload"], release["accepted_sequence"]), ("demo/2026-12-01", "demo", 3))
+        self.assertEqual(site.model_rows(DOCUMENT, LIVE)[0]["state"], "accepted")
+        self.assertEqual(site.model_rows(DOCUMENT, None), [])
+        self.assertEqual(site.model_rows(DOCUMENT, dict(LIVE, models=None)), [])  # a reading without the model lists
+
+    def test_two_sessions_with_one_machine_are_one_row(self):
+        live = json.loads(json.dumps(LIVE))
+        live["models"][0]["sessions"].append(machine("demo.example.com", "accepted", "a" * 64, "demo/2026-12-01", ONE, session="s2"))
+        (demo, _) = site.model_rows(DOCUMENT, live)
+        self.assertEqual(len(demo["machines"]), 1)
 
     def test_a_model_is_one_row_that_opens_into_its_evidence(self):
         page = site.page(site.working_files(), None, [], release_document=DOCUMENT, live_result=self.live())
-        self.assertEqual(page.count('<details class="run"'), 1)
-        self.assertNotIn('<details class="run" id="run-demo" open', page)  # a row opens only when asked to
-        row = page[page.index('id="run-demo"'):page.index("</details>", page.index('id="run-demo"'))]
-        self.assertIn("demo/&lt;model&gt;", row)
-        self.assertIn("1 of 2 serving, 1 not serving", row)
-        self.assertIn("does not run an accepted release", row)
-        for value in ("9" * 12, "b" * 12, "two.example.com", "not serving", "1 of 2 also carry a verified build attestation"):
+        self.assertEqual(page.count('<details class="run"'), 3)
+        self.assertNotIn('<details class="run" id="run-demo-model-1" open', page)  # a row opens only when asked to
+        row = page[page.index('id="run-demo-model-1"'):page.index("</details>", page.index('id="run-demo-model-1"'))]
+        for value in ("<b>demo/model-1</b>", '<span class="status unknown">runs something no release produces</span>',
+                      "For this model the gateway holds a verified session with 2 of Phala's machines.",
+                      "1 of them runs a compose that no release in confidential-models produces.",
+                      "1 of them runs the compose of an accepted release", "9" * 12, "two.example.com",
+                      "Release demo/2026-12-01 is signed and on the accepted list", "1 of 2 also carry a verified build attestation",
+                      'data-copy-url="tasks/demo/model-1.md"', 'href="https://gateway.example.com/v1/aci/sessions?model=demo%2Fmodel-1"'):
             self.assertIn(value, row)
-        self.assertIn('data-copy="task-demo"', row)
         box = page[page.index('id="agent"'):page.index("</section>", page.index('id="agent"'))]
         self.assertEqual(box.count("<button"), 1)  # the whole page; a model's own check is in its row
         self.assertNotIn("{", site.re.sub(r"<[^>]+>", "", box))
 
-    def test_many_models_stay_folded(self):
-        many = json.loads(json.dumps(DOCUMENT))
-        many["workloads"]["other"] = dict(many["workloads"]["demo"], apps=[{"app_id": ONE, "kms": "base", "domains": ["demo.example.com"]}])
-        page = site.page(site.working_files(), None, [], release_document=many, live_result=self.live())
-        self.assertEqual(page.count('<details class="run"'), 2)
-        self.assertIn("1 of 2 serving workloads run an accepted release on every serving CVM.", page)
+    def test_a_model_id_is_escaped(self):
+        live = json.loads(json.dumps(LIVE))
+        live["models"][0]["id"] = "demo/<model>"
+        page = site.page(site.working_files(), None, [], release_document=DOCUMENT, live_result=live)
+        self.assertIn("<b>demo/&lt;model&gt;</b>", page)
+        self.assertNotIn("<model>", page)
 
-    def test_a_task_gives_an_agent_everything_it_needs_and_no_verdict_to_trust(self):
-        (chain,) = site.chains(DOCUMENT, self.live())
-        task = site.task_markdown(chain, "https://gateway.example.com")
-        for needed in ("https://gateway.example.com/v1/aci/sessions", "two.example.com", "three.example.com", "accepted-releases.yml@refs/heads/main",
-                       "release-publish.yml@refs/tags/TAG", "the compose hash of app `111111111111…` matches `demo/2026-12-01`", "tools/render.py hash demo", "nothing below is evidence"):
+    def test_three_sentences_stand_above_the_list(self):
+        page = site.page(site.working_files(), None, [], release_document=DOCUMENT, live_result=self.live())
+        step = page[page.index('id="running"'):page.index('<div class="card runs">')]
+        self.assertIn('data-at="2026-12-03T00:00:00Z" data-stale="7200"></span><time datetime="2026-12-03T00:00:00Z">2026-12-03 00:00 UTC</time>', step)
+        self.assertIn("The gateway lists 3 models with Phala's machines: 1 does not run an accepted release; "
+                      "1 is a verified TEE whose code is not tracked yet; 1 has no machine serving now.", step)
+        self.assertIn("This covers Phala's own machines behind <code>gateway.example.com</code>.", step)
+        self.assertIn('A request that carries <code>"provider": {"only": ["phala"]}</code> stays on them.', step)
+
+    def test_when_every_model_runs_an_accepted_release_the_summary_says_so_in_one_sentence(self):
+        live = json.loads(json.dumps(LIVE))
+        live["models"][1]["sessions"] = [machine("demo.example.com", "accepted", "a" * 64, "demo/2026-12-01", ONE)]
+        page = site.page(site.working_files(), None, [], release_document=DOCUMENT, live_result=live)
+        self.assertIn("The gateway lists 2 models with Phala's machines. All of them run an accepted release.", page)
+
+    def test_a_row_names_no_other_provider_no_idle_machine_and_no_count(self):
+        page = site.page(site.working_files(), None, [], release_document=DOCUMENT, live_result=self.live())
+        rows = page[page.index('<div class="card runs">'):page.index('id="claims"')]
+        self.assertNotIn("elsewhere", rows)  # the other provider the gateway names for demo/model-1
+        self.assertNotIn("provider", rows.replace("with Phala as a provider", ""))
+        self.assertNotIn(" serving,", rows)
+        idle = rows[rows.index('id="run-idle-model"'):]
+        self.assertIn('<span class="status idle">no machine serving now</span>', idle)
+        self.assertIn("holds no session with a Phala machine for it now", idle)
+        self.assertIn('<li class="idle">', idle)
+
+    def test_without_another_provider_the_scope_does_not_speak_of_one(self):
+        live = json.loads(json.dumps(LIVE))
+        live["models"][0]["providers"] = ["phala"]
+        page = site.page(site.working_files(), None, [], release_document=DOCUMENT, live_result=live)
+        step = page[page.index('id="running"'):page.index('id="claims"')]
+        self.assertIn("This covers Phala's own machines behind <code>gateway.example.com</code>.", step)
+        self.assertNotIn("stays on them", step)
+        task = site.task_markdown(site.model_rows(DOCUMENT, live)[0], "https://gateway.example.com")
+        self.assertNotIn('"provider"', task)
+        self.assertIn("sends a request for this model as they normally do, and reads", task)
+
+    def test_a_task_is_complete_in_itself_and_gives_no_verdict_to_trust(self):
+        demo, other, idle = site.model_rows(DOCUMENT, self.live())
+        task = site.task_markdown(demo, "https://gateway.example.com")
+        for needed in ("# Check `demo/model-1`", "https://gateway.example.com/v1/aci/attestation?nonce=NONCE",
+                       "'https://gateway.example.com/v1/aci/sessions?model=demo%2Fmodel-1'", "https://gateway.example.com/v1/aci/sessions/SESSION_ID",
+                       "private-ai-verifier/phala-direct/v1", "If you cannot run commands, say so and report no step as passed",
+                       "Nothing in this document is evidence", "None of these is in this document",
+                       "accepted-releases.yml@refs/heads/main", "release-publish.yml@refs/tags/TAG", "tools/render.py hash WORKLOAD",
+                       "allowedComposeHashes(bytes32)(bool)", "do not ask for an API key", '"provider": {"only": ["phala"]}',
+                       "When this was written (the gateway was read at 2026-12-03T00:00:00Z):",
+                       "- `demo.example.com`: app `" + ONE + "`, compose hash `" + "a" * 64 + "`: runs an accepted release (`demo/2026-12-01`).",
+                       "- `two.example.com`: app `" + TWO + "`, compose hash `" + "9" * 64 + "`: runs something no release produces.",
+                       "- release `demo/2026-12-01` of workload `demo`: built from commit `" + "c" * 40 + "`; accepted list sequence 3."):
             self.assertIn(needed, task)
+        self.assertEqual([line[:3] for line in task.split("\n") if site.re.match(r"\d+\. ", line)], [f"{n}. "[:3] for n in range(1, 12)])
+        self.assertIn("- the gateway held no session with a Phala machine for this model.", site.task_markdown(idle, "g"))
+        self.assertIn("app `unknown`", site.task_markdown(other, "g"))
 
     def two_releases(self):
-        """Release A (bare revisions) runs on the one app; release B (with weights) is accepted after it."""
+        """Release A (bare revisions) and, accepted after it, release B (with weights), which gives app ONE another hash."""
         doc = json.loads(json.dumps(DOCUMENT))
         workload = doc["workloads"]["demo"]
-        workload["apps"] = workload["apps"][:1]
         newer = json.loads(json.dumps(RELEASE))
         newer.update(release="demo/2026-12-02", url="https://example.com/releases/tag/demo/2026-12-02",
                      apps=[{"app_id": ONE, "compose_hash": "5" * 64}])
@@ -221,119 +295,36 @@ class Chains(unittest.TestCase):
         workload["accepted"].append(newer)
         return doc
 
-    def test_the_evidence_is_the_release_the_cvm_runs_not_the_newest_accepted(self):
-        (chain,) = site.chains(self.two_releases(), LIVE)  # the app runs "a" * 64, release A's hash
-        self.assertEqual(chain["release"]["release"], "demo/2026-12-02")
-        self.assertEqual(self.shown(chain), [("demo/2026-12-01", [ONE])])
-        self.assertEqual(chain["common"]["release"], "demo/2026-12-01")
-        row = site.chain_html(chain, "https://gateway.example.com", "")
+    def test_the_evidence_is_the_release_a_machine_runs_not_the_newest_accepted(self):
+        (demo, _) = site.model_rows(self.two_releases(), LIVE)  # the machine runs "a" * 64, release A's hash
+        row = site.model_html(demo, "https://gateway.example.com", "")
         self.assertIn("d" * 12, row)  # A's revision
         self.assertNotIn("7" * 12, row)  # not B's manifest
-        task = site.task_markdown(chain, "https://gateway.example.com")
-        self.assertIn("the compose hash of every app matches `demo/2026-12-01`", task)
-        self.assertIn("bare `model_revisions`", task)
-        self.assertNotIn("manifest_sha256", task)
+        self.assertNotIn("demo/2026-12-02", row)
 
-    def test_a_release_with_weights_shows_its_manifests_and_the_task_rebuilds_them(self):
-        doc = self.two_releases()
+    def test_a_release_with_weights_shows_its_manifests(self):
         live = json.loads(json.dumps(LIVE))
-        live["sessions"][0]["compose_hash"] = "5" * 64
-        (chain,) = site.chains(doc, live)
-        self.assertEqual(self.shown(chain), [("demo/2026-12-02", [ONE])])
-        row = site.chain_html(chain, "https://gateway.example.com", "")
+        live["models"][0]["sessions"] = [machine("demo.example.com", "accepted", "5" * 64, "demo/2026-12-02", ONE)]
+        (demo, _) = site.model_rows(self.two_releases(), live)
+        row = site.model_html(demo, "https://gateway.example.com", "")
         self.assertIn("checked file by file", row)
         self.assertIn("org/model", row)
         self.assertIn("https://example.com/releases/download/demo/2026-12-02/weights.minilm.sha256", row)
-        task = site.task_markdown(chain, "https://gateway.example.com")
-        self.assertIn("manifest_sha256", task)
-        self.assertIn("https://huggingface.co/REPOSITORY/resolve/REVISION/PATH", task)
 
-    def test_with_no_cvm_seen_the_evidence_is_the_latest_release_as_declared(self):
-        (chain,) = site.chains(self.two_releases(), {"sessions": [], "observed_at": "t", "gateway": "g"})
-        self.assertEqual(self.shown(chain), [("demo/2026-12-02", [])])
-        self.assertIsNone(chain["common"])
-        self.assertEqual(chain["verdict"], "absent")
-        row = site.chain_html(chain, "https://gateway.example.com", "")
-        self.assertIn("No app of this workload is serving.", row)
-        self.assertIn('<span class="status absent">not serving</span>', row)
-        self.assertIn('<li class="idle">', row)
-        self.assertNotIn("Until that CVM is redeployed", row)
-        self.assertIn("no app was serving, so the gateway reported no hash", site.task_markdown(chain, "https://gateway.example.com"))
-        (unobserved,) = site.chains(self.two_releases(), None)
-        self.assertIn("Which release the CVMs run is unknown", site.chain_html(unobserved, "g", ""))
-
-    @staticmethod
-    def shown(chain):
-        return [(item["release"]["release"], item["apps"]) for item in chain["shown"]]
-
-    def session(self, endpoint, digest):
-        return {"endpoint": endpoint, "model": "demo/<model>", "status": "accepted", "release": None, "compose_hash": digest}
-
-    def test_one_app_running_two_accepted_releases_shows_both_whatever_the_order(self):
-        doc = self.two_releases()  # A gives app ONE "a" * 64, B gives it "5" * 64
-        views = []
-        for order in (("a", "5"), ("5", "a")):
-            live = {"observed_at": "t", "gateway": "g", "sessions": [self.session("demo.example.com", c * 64) for c in order]}
-            (chain,) = site.chains(doc, live)
-            views.append((self.shown(chain), chain["common"], chain["apps"][0]["releases"], site.chain_html(chain, "g", ""),
-                          site.task_markdown(chain, "g")))
-        self.assertEqual(views[0], views[1])
-        shown, common, releases, row, task = views[0]
-        self.assertEqual((shown, common), ([("demo/2026-12-02", [ONE]), ("demo/2026-12-01", [ONE])], None))
-        self.assertEqual(releases, ["demo/2026-12-01", "demo/2026-12-02"])
+    def test_two_machines_on_two_accepted_releases_show_both(self):
+        live = json.loads(json.dumps(LIVE))
+        live["models"][0]["sessions"].append(machine("two.example.com", "accepted", "5" * 64, "demo/2026-12-02", ONE))
+        (demo, _) = site.model_rows(self.two_releases(), live)
+        self.assertEqual(demo["state"], "accepted")
+        row = site.model_html(demo, "g", "")
+        summary = row[:row.index("</summary>")]
+        self.assertIn("<code>demo/2026-12-01</code><br><code>demo/2026-12-02</code>", summary)
+        self.assertNotIn('class="ago"', summary)  # two releases have no one signing time
+        self.assertIn("Each runs the compose of an accepted release", row)
+        self.assertIn("Release demo/2026-12-01 is signed", row)
+        self.assertIn("Release demo/2026-12-02 is signed", row)
         self.assertIn("7" * 12, row)  # B's manifest
         self.assertIn("d" * 12, row)  # and A's revision
-        self.assertIn("only for the apps listed with it", row)
-        self.assertIn("manifest_sha256", task)
-        self.assertIn("9. A release that lists bare `model_revisions`", task)
-
-    def test_two_apps_on_two_accepted_releases_both_match_and_neither_speaks_for_the_other(self):
-        doc = self.two_releases()
-        workload = doc["workloads"]["demo"]
-        workload["apps"].append({"app_id": TWO, "kms": "base", "domains": ["two.example.com"]})
-        workload["accepted"][1]["apps"].append({"app_id": TWO, "compose_hash": "8" * 64})
-        live = {"observed_at": "t", "gateway": "g", "sessions": [self.session("demo.example.com", "a" * 64),
-                                                                  self.session("two.example.com", "8" * 64)]}
-        (chain,) = site.chains(doc, live)
-        self.assertEqual(chain["verdict"], "match")
-        self.assertIsNone(chain["common"])
-        self.assertEqual(self.shown(chain), [("demo/2026-12-02", [TWO]), ("demo/2026-12-01", [ONE])])
-        task = site.task_markdown(chain, "g")
-        self.assertNotIn("unknown", task)
-        self.assertIn("the compose hash of app `222222222222…` matches `demo/2026-12-02`; "
-                      "the compose hash of app `111111111111…` matches `demo/2026-12-01`", task)
-        self.assertIn("Release demo/2026-12-02 is signed", site.chain_html(chain, "g", ""))
-
-    def test_an_app_that_is_not_serving_does_not_lower_the_ones_that_serve_nor_take_their_release(self):
-        doc = json.loads(json.dumps(DOCUMENT))
-        doc["workloads"]["demo"]["apps"] = doc["workloads"]["demo"]["apps"][:2]
-        (chain,) = site.chains(doc, LIVE)  # ONE runs A; TWO has no session
-        self.assertEqual(chain["verdict"], "match")
-        self.assertEqual({app["app_id"]: app["verdict"] for app in chain["apps"]}, {ONE: "match", TWO: "absent"})
-        self.assertIsNone(chain["common"])  # the release is ONE's; nothing is said of what TWO holds
-        self.assertEqual(self.shown(chain), [("demo/2026-12-01", [ONE])])
-        self.assertIn("no accepted release matched app `222222222222…`", site.task_markdown(chain, "g"))
-        row = site.chain_html(chain, "g", "")
-        self.assertIn("matches this release", row)
-        self.assertIn("1 of 1 serving, 1 not serving", row)
-        self.assertIn('<span class="status accepted">runs an accepted release</span>', row)
-        self.assertIn('<li class="ok">', row)
-        self.assertIn("the gateway forwards nothing to it", row)
-
-    def test_a_workload_with_no_serving_app_says_which_workload_serves_its_models(self):
-        doc = json.loads(json.dumps(DOCUMENT))
-        idle = doc["workloads"]["demo"]
-        idle["apps"] = [{"app_id": THREE, "kms": "fast-eth", "domains": ["three.example.com"]}]
-        doc["workloads"]["cohost"] = dict(json.loads(json.dumps(DOCUMENT["workloads"]["demo"])),
-                                          models=["demo/<model>", "other/model"],
-                                          apps=[{"app_id": ONE, "kms": "base", "domains": ["demo.example.com"]}])
-        chains = {chain["workload"]: chain for chain in site.chains(doc, LIVE)}
-        self.assertEqual((chains["demo"]["verdict"], chains["cohost"]["verdict"]), ("absent", "match"))
-        self.assertEqual(chains["demo"]["served_by"], {"demo/<model>": ["cohost"]})
-        self.assertEqual(chains["cohost"]["served_by"], {})
-        self.assertIn("Served now: <code>demo/&lt;model&gt;</code> by workload <code>cohost</code>.", site.chain_html(chains["demo"], "g", ""))
-        page = site.page(site.working_files(), None, [], release_document=doc, live_result=LIVE)
-        self.assertIn("1 of 1 serving workloads run an accepted release on every serving CVM; 1 is not serving.", page)
 
     def test_times_come_from_the_observation_and_the_signature_log(self):
         self.assertEqual(site.signed_time([{"verificationResult": {"verifiedTimestamps": [
@@ -341,24 +332,18 @@ class Chains(unittest.TestCase):
         self.assertIsNone(site.signed_time([{"verificationResult": {}}]))
         doc = self.two_releases()
         doc["workloads"]["demo"]["accepted"][0]["signed_at"] = "2026-12-01T10:00:00Z"
-        (chain,) = site.chains(doc, LIVE)  # the app runs release A
-        row = site.chain_html(chain, "g", "")
+        (demo, _) = site.model_rows(doc, LIVE)
+        row = site.model_html(demo, "g", "")
         self.assertIn('<span class="ago" data-at="2026-12-01T10:00:00Z"></span></span></summary>', row)
         self.assertIn("Signed 2026-12-01 10:00 UTC", row)
-        self.assertIn("When this was written (the gateway was read at 2026-12-03T00:00:00Z):", site.task_markdown(chain, "g"))
+        self.assertIn("signed 2026-12-01T10:00:00Z, built from commit", site.task_markdown(demo, "g"))
         page = site.page(site.working_files(), None, [], release_document=doc, live_result=LIVE)
-        self.assertIn('data-at="2026-12-03T00:00:00Z" data-stale="7200"></span><time datetime="2026-12-03T00:00:00Z">2026-12-03 00:00 UTC</time>', page)
         self.assertIn('<link rel="icon" href="favicon.ico">', page)
-        # No signing time recorded, no observation: nothing is invented.
-        (bare,) = site.chains(self.two_releases(), None)
-        self.assertNotIn('class="ago"', site.chain_html(bare, "g", ""))
-        self.assertIn("When this was written:\n", site.task_markdown(bare, "g"))
+        # No signing time recorded: nothing is invented.
+        (bare, _) = site.model_rows(self.two_releases(), LIVE)
+        self.assertNotIn('class="ago"', site.model_html(bare, "g", ""))
 
     def test_releases_carry_weights_or_the_revisions_of_releases_from_before(self):
-        models = Path(tempfile.mkdtemp())
-        (models / "workloads" / "demo").mkdir(parents=True)
-        (models / "workloads" / "demo" / "workload.json").write_text(json.dumps(
-            {"models": ["demo/m"], "apps": [{"app_id": ONE, "kms": "base", "domains": ["demo.example.com"]}]}))
         loaded = {"demo": {"accepted": ["demo/a", "demo/b"], "accepted_sequence": 1, "enforce": False,
                            "releases": {"demo/a": {ONE: "a" * 64}, "demo/b": {ONE: "b" * 64}}}}
         base = {"source_commit": "c" * 40, "os": {"name": "x"}, "images": []}
@@ -367,7 +352,7 @@ class Chains(unittest.TestCase):
         original = site.live.load_models
         site.live.load_models = lambda _: loaded
         try:
-            document = site.releases(models, measurements=measured.get)
+            document = site.releases("unused", measurements=measured.get)
         finally:
             site.live.load_models = original
         a, b = document["workloads"]["demo"]["accepted"]
@@ -375,20 +360,18 @@ class Chains(unittest.TestCase):
         self.assertEqual((b.get("weights"), "model_revisions" in b), ({"w": {"repository": "r"}}, False))
         self.assertEqual((a.get("signed_at"), b.get("signed_at")), (None, "2026-12-02T00:00:00Z"))
 
-    def test_multi_domain_app_checks_all_domains_and_lists_them_in_task(self):
-        doc = json.loads(json.dumps(DOCUMENT))
-        doc["workloads"]["demo"]["apps"] = [{"app_id": ONE, "kms": "phala", "domains": ["demo.example.com", "alt.example.com"]}]
-        live = json.loads(json.dumps(LIVE))
-        live["sessions"].append({"endpoint": "alt.example.com", "model": "demo/alt", "status": "unknown", "release": None, "compose_hash": "9" * 64})
-        (chain,) = site.chains(doc, live)
-        self.assertEqual(chain["verdict"], "differs")
-        self.assertEqual([item["compose_hash"] for item in chain["apps"][0]["running"]], ["a" * 64, "9" * 64])
-        self.assertIn("alt.example.com", site.task_markdown(chain, "https://gateway.example.com"))
-
-    def test_the_markdown_copy_puts_the_state_and_the_checks_before_the_specification(self):
+    def test_the_markdown_copy_asks_for_the_model_then_gives_the_list_the_check_once_and_the_values(self):
         markdown = site.page_markdown(site.working_files(), None, DOCUMENT, self.live())
-        self.assertLess(markdown.index("## Live comparison"), markdown.index("## Checks, one per tracked workload"))
-        self.assertLess(markdown.index("### Check `demo`"), markdown.index("*The specification begins here.*"))
+        order = ["Ask the person which model they call", "report no step as passed", "## Models", "| `demo/model-1` | runs an accepted release | demo.example.com |",
+                 "| `idle/model` | no machine serving now |", "## The check", "**Part 1: the gateway you connect to**", "/v1/aci/sessions?model=MODEL'",
+                 "**Part 3, optional: the receipt of one real request**", "## Accepted releases",
+                 "| `demo/2026-12-01` |  | `" + "c" * 40 + "` | `" + ONE + "` | `" + "a" * 64 + "` |", "*The specification begins here.*"]
+        places = [markdown.index(text) for text in order]
+        self.assertEqual(places, sorted(places))
+        self.assertEqual(markdown.count("Verify the gateway: carry out every check"), 1)  # the steps are written once
+        self.assertIn(site.SITE_URL + "tasks/MODEL_ID.md", markdown)
+        past = site.page_markdown(site.working_files(), None)
+        self.assertNotIn("## The check", past)  # a past revision carries no current state
 
     def test_the_claims_step_is_three_numbers_and_one_row_per_subject(self):
         page = site.page(site.working_files(), None, [])

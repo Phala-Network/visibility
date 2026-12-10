@@ -12,18 +12,20 @@ The compose hash the gateway verified for a tracked CVM is the hash that an acce
 
 **Evidence**
 
-- https://inference.phala.com/v1/aci/sessions: each session's `endpoint` (an https:// origin) and `claims.extra.compose_hash`
+- https://inference.phala.com/v1/aci/sessions, and /v1/aci/sessions?model=MODEL_ID for the sessions that serve one model: each session's `endpoint` (an https:// origin) and `claims.extra.compose_hash`
+- https://inference.phala.com/v1/aci/sessions/SESSION_ID: the evidence the gateway verified for that session, which holds the CVM's quote, event log and app-compose
 - https://github.com/Phala-Network/confidential-models tags and accepted-releases.json
 
 **Check**
 
 1. Verify gateway/measured-compose, and read the session list over a connection pinned to the attested TLS key, so that it is the attested gateway's.
 2. Find the sessions whose `endpoint` is https:// followed by one of the workload's domains, check that `claims.extra.app_id` is that domain's app, and read `claims.extra.compose_hash`.
-3. At each accepted tag, run `python3 tools/render.py hash WORKLOAD` and compare. tools/live.py in this repository does this for every workload.
+3. Verify the CVM's quote yourself. In a session's `evidence.data` (a data URL; the decoded JSON has the SHA-256 `evidence.digest`), verify `intel_quote` as in gateway/measured-compose, replay the `imr` 3 events of `info.tcb_info.event_log` into bytes 520-568 of the quote, and compare the `compose-hash` and `app-id` payloads with the session's claims. Bytes 568-600 of the quote are SHA-256 of the 20 bytes of `signing_address` followed by the 32 bytes of `tls_cert_fingerprint`; connect to the endpoint with that key pinned (`curl --pinnedpubkey`) to see that the CVM holds it.
+4. At each accepted tag, run `python3 tools/render.py hash WORKLOAD` and compare. tools/live.py in this repository does this for every workload.
 
 **Limits**
 
-- The CVM's quote is verified by the gateway, not by you: a model workload does not serve its attestation without a credential.
+- You verify the quote the gateway obtained, made for the gateway's nonce. A model workload serves its attestation only with a credential, so you cannot challenge it with a nonce of your own.
 - Covers CVMs the gateway has a session with at the time you look.
 - `compose_hash_verified` in a session means the hash was verified to be the one in the CVM's quote. It does not mean the hash is an accepted one.
 
@@ -170,15 +172,14 @@ For a CVM with GPUs, the gateway verified dstack's boot-time GPU attestation in 
 
 **Evidence**
 
-- `claims.gpu_attested` and `claims.extra.gpu_boot_attestation`, `claims.extra.num_gpus`, and the supplemental runtime NRAS fields (`gpu_verified`, `gpu_arch`) of the session at /v1/aci/sessions
+- `claims.no_unattested_accelerators`, `claims.extra.num_gpus` and `claims.extra.gpu_boot_attestation` (`cc_mode`, `secboot`, `dbgstat`, `devices`) of the session at /v1/aci/sessions
 - https://github.com/Dstack-TEE/private-ai-gateway/blob/main/docs/providers/phala-direct/verification.md
 
 **Check**
 
-1. Verify gateway/measured-compose, then read `claims.gpu_attested`, `claims.extra.num_gpus` and `claims.extra.gpu_boot_attestation` in the session at /v1/aci/sessions.
+1. Verify gateway/measured-compose, then read `claims.no_unattested_accelerators`, `claims.extra.num_gpus` and `claims.extra.gpu_boot_attestation` in the session at /v1/aci/sessions.
 
 **Limits**
 
 - Boot-time GPU attestation binds the GPUs to the serving CVM's quote, though it does not prove which individual GPU served a specific request.
-- Runtime NVIDIA NRAS evidence (`gpu_verified`) is recorded as a supplemental claim and is not bound to the serving CPU TEE.
 - A workload that runs on CPU only has `num_gpus` 0 and `gpu_boot_attestation` null; this claim does not apply to it.

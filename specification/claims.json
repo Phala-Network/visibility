@@ -26,25 +26,61 @@
     {
       "id": "gateway/measured-compose",
       "level": "cryptographic",
-      "claim": "The gateway CVM runs the app-compose of a published gateway release. That compose pins the launcher image by digest and the gateway source by commit.",
+      "claim": "The gateway CVM you connect to runs one app-compose, named by its hash in the hardware attestation. That compose pins the launcher image by digest and the gateway source by commit.",
       "evidence": [
         "https://inference.phala.com/v1/aci/attestation?nonce=NONCE, with NONCE 32 random bytes in hex that you chose",
-        "Releases of Dstack-TEE/private-ai-gateway tagged gateway-stable-* and gateway-rapid-* (earlier ones gateway-prod-*): measurements.json, app_compose.json"
+        "The launcher image and the gateway source that the compose pins: redpill-ai/private-ai-launcher and Dstack-TEE/private-ai-gateway"
       ],
       "check": [
         "Fetch the attestation with a fresh nonce. Verify the TDX quote in `attestation.evidence` with a TDX quote verifier, including its collateral (TCB info, QE identity, revocation lists). https://github.com/Phala-Network/dcap-qvl is one such verifier; its Python package's `get_collateral_and_verify(quote)` fetches the collateral from Intel and verifies both. The collateral is signed by Intel, so it may come from any server. Checking only the quote's signature chain by hand leaves the collateral unchecked.",
-        "Nonce: SHA-256 of the exact bytes `{\"keyset_digest\":\"DIGEST\",\"nonce\":\"NONCE\",\"purpose\":\"aci.report_data.v1\"}`, with DIGEST the report's `workload_keyset_digest` as it appears, including its `sha256:` prefix, must equal `attestation.report_data` and the first 32 bytes of the quote's report data. The other 32 bytes are zero. https://github.com/Dstack-TEE/private-ai-gateway/blob/main/docs/e2ee-v2.1-migration.md gives the full procedure.",
+        "Nonce: SHA-256 of the exact bytes `{\"keyset_digest\":\"DIGEST\",\"nonce\":\"NONCE\",\"purpose\":\"aci.report_data.v1\"}`, with DIGEST the `workload_keyset_digest` at the top level of the response as it appears, including its `sha256:` prefix, must equal `attestation.report_data` and the first 32 bytes of the quote's report data. The other 32 bytes are zero. https://github.com/Dstack-TEE/private-ai-gateway/blob/main/docs/e2ee-v2.1-migration.md gives the full procedure.",
         "TLS key: SHA-256 of the DER public key (SPKI) of the certificate you connected to must equal `attestation.evidence.downstream_tls_binding.spki_sha256`. With openssl: `openssl s_client -connect inference.phala.com:443 </dev/null 2>/dev/null | openssl x509 -pubkey -noout | openssl pkey -pubin -outform DER | openssl dgst -sha256`. That shows the key of one connection; read the session list and anything else you rely on over a connection pinned to this key, for example `curl --pinnedpubkey \"sha256//$(echo SPKI_SHA256 | xxd -r -p | base64)\"`, which refuses any other key.",
-        "`evidence.event_log` is a JSON string holding a list of events. Replay them into RTMR0-3 (each event extends its register `imr`: new = SHA-384(old || digest)) and compare with the quote. For each RTMR3 event also check that its `digest` is SHA-384 of `event_type` as 4 bytes little-endian, `:`, the `event` name, `:` and the bytes of `event_payload` (hex); only then is the payload bound to the quote. The event format is dstack's; a port is in the gateway repository at clients/verifier-ts/src/dstack-event-log.ts.",
-        "Check that SHA-256 of `evidence.app_compose` equals the compose-hash event.",
-        "Find the gateway release (tags gateway-stable-* and gateway-rapid-*, earlier gateway-prod-*; `gh release list -R Dstack-TEE/private-ai-gateway`) whose measurements.json `app.compose_hash` equals the compose-hash event. Then compare: `app.app_id` with the app-id event; `kms.ca_public_key` with `id` in the key-provider event, whose payload is hex-encoded JSON; `os.image_hash` with the os-image-hash event; `os.mrtd` and `os.rtmr0`-`rtmr2` with the quote; `tls` for the hostname with the TLS key. The gateway's own tool compares measurements only, not the quote, the nonce or the TLS key: https://github.com/Dstack-TEE/private-ai-gateway/blob/main/docs/gateway-measurements.md",
-        "Check that the release's files are the ones it published: `gh release verify TAG -R Dstack-TEE/private-ai-gateway`, then `gh release verify-asset TAG FILE -R Dstack-TEE/private-ai-gateway` for measurements.json, app_compose.json and docker-compose.yml. GitHub signs this attestation for an immutable release; it names the tag, its commit and each asset's SHA-256. `gh attestation verify` finds nothing for these files, because they are not build outputs.",
-        "Check the launcher image's build provenance: `gh attestation verify oci://LAUNCHER_IMAGE --repo redpill-ai/private-ai-launcher --signer-workflow redpill-ai/private-ai-launcher/.github/workflows/build-image.yml --deny-self-hosted-runners`, with LAUNCHER_IMAGE the `app.launcher_image` of measurements.json.",
+        "`attestation.evidence.event_log` is a JSON string holding a list of events. Replay them into RTMR0-3 (each event extends its register `imr`: new = SHA-384(old || digest)) and compare with the quote. For each RTMR3 event also check that its `digest` is SHA-384 of `event_type` as 4 bytes little-endian, `:`, the `event` name, `:` and the bytes of `event_payload` (hex); only then is the payload bound to the quote. The event format is dstack's; a port is in the gateway repository at clients/verifier-ts/src/dstack-event-log.ts.",
+        "Check that SHA-256 of `attestation.evidence.app_compose` equals the compose-hash event.",
+        "Check the launcher image's build provenance: `gh attestation verify oci://LAUNCHER_IMAGE --repo redpill-ai/private-ai-launcher --signer-workflow redpill-ai/private-ai-launcher/.github/workflows/build-image.yml --deny-self-hosted-runners`, with LAUNCHER_IMAGE the launcher image the compose names (`app.launcher_image` in a release's measurements.json).",
         "The gateway project's own verifier runs the quote, nonce and TLS-key checks in one command: `pap verify https://inference.phala.com --accept-compose COMPOSE_HASH` (https://github.com/Dstack-TEE/private-ai-gateway/blob/main/docs/quickstart.md). Use it to cross-check your own result, not in place of it."
       ],
       "limits": [
+        "The launcher's build provenance names the source that built the image. Checking that the image is exactly what that source builds means rebuilding it.",
+        "Which compose it is, is this claim. Who may change it is gateway/compose-allowed-onchain; whether it is published is gateway/compose-released."
+      ]
+    },
+    {
+      "id": "gateway/compose-allowed-onchain",
+      "level": "cryptographic",
+      "claim": "The compose hash the gateway runs is allowed by its app contract on Base. Only that contract's owner, a Safe that needs 2 of its 3 keys, can allow or remove a hash.",
+      "evidence": [
+        "The `app-id` event in the gateway's attestation: it is the address of the app contract on Base",
+        "The contract's `allowedComposeHashes(bytes32)` and `owner()`, and the Safe's `getThreshold()` and `getOwners()`"
+      ],
+      "check": [
+        "Verify gateway/measured-compose and take the payloads of its `app-id` and `compose-hash` events.",
+        "`cast call 0xAPP_ID 'allowedComposeHashes(bytes32)(bool)' 0xCOMPOSE_HASH --rpc-url RPC` must print `true`. RPC is any Base node, for example https://mainnet.base.org; `cast` is Foundry's tool, and any JSON-RPC `eth_call` does the same.",
+        "`cast call 0xAPP_ID 'owner()(address)' --rpc-url RPC` prints the owner. On that address, `'getThreshold()(uint256)'` must print 2 and `'getOwners()(address[])'` three addresses."
+      ],
+      "limits": [
+        "The contract lists the hashes that dstack's key management service gives this app's keys to. What that service is trusted for is platform/kms.",
+        "It shows the state when you look. The owner can allow another hash later; the contract's `ComposeHashAdded` and `ComposeHashRemoved` events are its history.",
+        "Who holds the Safe's three keys is Phala's statement."
+      ]
+    },
+    {
+      "id": "gateway/compose-released",
+      "level": "cryptographic",
+      "claim": "The compose hash the gateway runs on inference.phala.com belongs to a published gateway release, and so does every hash added to its app contract since 2026-12-03.",
+      "evidence": [
+        "Releases of Dstack-TEE/private-ai-gateway tagged gateway-stable-* and gateway-rapid-* (earlier ones gateway-prod-*): measurements.json, app_compose.json",
+        "`ComposeHashAdded(bytes32)` events of the app contract on Base, from block 65374500 (2026-12-03 02:34 UTC)"
+      ],
+      "check": [
+        "Find the gateway release (tags gateway-stable-* and gateway-rapid-*, earlier gateway-prod-*; `gh release list -R Dstack-TEE/private-ai-gateway`) whose measurements.json `app.compose_hash` equals the compose-hash event. Then compare: `app.app_id` with the app-id event; `kms.ca_public_key` with `id` in the key-provider event, whose payload is hex-encoded JSON; `os.image_hash` with the os-image-hash event; `os.mrtd` and `os.rtmr0`-`rtmr2` with the quote; `tls` for the hostname with the TLS key. The gateway's own tool compares measurements only, not the quote, the nonce or the TLS key: https://github.com/Dstack-TEE/private-ai-gateway/blob/main/docs/gateway-measurements.md",
+        "Check that the release's files are the ones it published: `gh release verify TAG -R Dstack-TEE/private-ai-gateway`, then `gh release verify-asset TAG FILE -R Dstack-TEE/private-ai-gateway` for measurements.json, app_compose.json and docker-compose.yml. GitHub signs this attestation for an immutable release; it names the tag, its commit and each asset's SHA-256. `gh attestation verify` finds nothing for these files, because they are not build outputs.",
+        "Read the hashes added since that block: `H=$(cast block-number --rpc-url RPC); f=65374500; while [ $f -le $H ]; do t=$((f+49999)); cast logs --address 0xAPP_ID --from-block $f --to-block $((t<H?t:H)) 'ComposeHashAdded(bytes32)' --rpc-url RPC; f=$((f+50000)); done`. It asks for 50,000 blocks at a time, which https://base-rpc.publicnode.com accepts. The `data` of each event is a hash, and each must be the `app.compose_hash` of a release."
+      ],
+      "limits": [
         "The release attestation shows that the files are the ones the release published. It does not show how their values were produced: a maintainer extracts them from an attestation report and attaches them. Releases published before immutable releases were enabled (gateway-prod-2026-11-21 and earlier, and gateway-rapid-2026-12-01) have none.",
-        "The launcher's build provenance names the source that built the image. Checking that the image is exactly what that source builds means rebuilding it."
+        "It starts on 2026-12-03 and is not extended backwards: a hash allowed before then need not have a release. The contract answers whether one given hash is allowed; listing every allowed hash takes its whole event history.",
+        "A maintainer publishes the release when the hash is added. Nothing on-chain ties the two together."
       ]
     },
     {
@@ -138,16 +174,18 @@
       "level": "cryptographic",
       "claim": "The compose hash the gateway verified for a tracked CVM is the hash that an accepted release of its workload renders for that CVM.",
       "evidence": [
-        "https://inference.phala.com/v1/aci/sessions: each session's `endpoint` (an https:// origin) and `claims.extra.compose_hash`",
+        "https://inference.phala.com/v1/aci/sessions, and /v1/aci/sessions?model=MODEL_ID for the sessions that serve one model: each session's `endpoint` (an https:// origin) and `claims.extra.compose_hash`",
+        "https://inference.phala.com/v1/aci/sessions/SESSION_ID: the evidence the gateway verified for that session, which holds the CVM's quote, event log and app-compose",
         "https://github.com/Phala-Network/confidential-models tags and accepted-releases.json"
       ],
       "check": [
         "Verify gateway/measured-compose, and read the session list over a connection pinned to the attested TLS key, so that it is the attested gateway's.",
         "Find the sessions whose `endpoint` is https:// followed by one of the workload's domains, check that `claims.extra.app_id` is that domain's app, and read `claims.extra.compose_hash`.",
+        "Verify the CVM's quote yourself. In a session's `evidence.data` (a data URL; the decoded JSON has the SHA-256 `evidence.digest`), verify `intel_quote` as in gateway/measured-compose, replay the `imr` 3 events of `info.tcb_info.event_log` into bytes 520-568 of the quote, and compare the `compose-hash` and `app-id` payloads with the session's claims. Bytes 568-600 of the quote are SHA-256 of the 20 bytes of `signing_address` followed by the 32 bytes of `tls_cert_fingerprint`; connect to the endpoint with that key pinned (`curl --pinnedpubkey`) to see that the CVM holds it.",
         "At each accepted tag, run `python3 tools/render.py hash WORKLOAD` and compare. tools/live.py in this repository does this for every workload."
       ],
       "limits": [
-        "The CVM's quote is verified by the gateway, not by you: a model workload does not serve its attestation without a credential.",
+        "You verify the quote the gateway obtained, made for the gateway's nonce. A model workload serves its attestation only with a credential, so you cannot challenge it with a nonce of your own.",
         "Covers CVMs the gateway has a session with at the time you look.",
         "`compose_hash_verified` in a session means the hash was verified to be the one in the CVM's quote. It does not mean the hash is an accepted one."
       ]
@@ -268,15 +306,14 @@
       "level": "cryptographic",
       "claim": "For a CVM with GPUs, the gateway verified dstack's boot-time GPU attestation in RTMR3 (bound to the CPU TDX quote) covering every attested GPU in confidential-computing or Protected PCIe mode with secure boot on and debug disabled; for a CPU-only CVM, it rejected any GPU evidence.",
       "evidence": [
-        "`claims.gpu_attested` and `claims.extra.gpu_boot_attestation`, `claims.extra.num_gpus`, and the supplemental runtime NRAS fields (`gpu_verified`, `gpu_arch`) of the session at /v1/aci/sessions",
+        "`claims.no_unattested_accelerators`, `claims.extra.num_gpus` and `claims.extra.gpu_boot_attestation` (`cc_mode`, `secboot`, `dbgstat`, `devices`) of the session at /v1/aci/sessions",
         "https://github.com/Dstack-TEE/private-ai-gateway/blob/main/docs/providers/phala-direct/verification.md"
       ],
       "check": [
-        "Verify gateway/measured-compose, then read `claims.gpu_attested`, `claims.extra.num_gpus` and `claims.extra.gpu_boot_attestation` in the session at /v1/aci/sessions."
+        "Verify gateway/measured-compose, then read `claims.no_unattested_accelerators`, `claims.extra.num_gpus` and `claims.extra.gpu_boot_attestation` in the session at /v1/aci/sessions."
       ],
       "limits": [
         "Boot-time GPU attestation binds the GPUs to the serving CVM's quote, though it does not prove which individual GPU served a specific request.",
-        "Runtime NVIDIA NRAS evidence (`gpu_verified`) is recorded as a supplemental claim and is not bound to the serving CPU TEE.",
         "A workload that runs on CPU only has `num_gpus` 0 and `gpu_boot_attestation` null; this claim does not apply to it."
       ]
     },
@@ -397,15 +434,18 @@
     {
       "id": "boundary/third-party-providers",
       "level": "declared",
-      "claim": "Some models are served by other confidential-inference providers. The gateway verifies each by that provider's own scheme before forwarding; their software is not released or tracked here.",
+      "claim": "On inference.phala.com and api.redpill.ai the gateway can hand some models to other confidential-inference providers. It verifies each by that provider's own scheme before forwarding; their software is not released or tracked here. A request that carries `\"provider\": {\"only\": [\"phala\"]}` stays on Phala's machines.",
       "evidence": [
         "`providers` in https://inference.phala.com/v1/models",
+        "The receipt of a request: the `X-Receipt-Id` response header, then /v1/aci/receipts/RECEIPT_ID with the same API key. Its `upstream.verified` event names the session that served the request",
         "https://github.com/Dstack-TEE/private-ai-gateway/tree/main/docs/providers"
       ],
       "check": [
+        "For a request of your own: send it with the `provider` field, fetch its receipt, and look up the session it names at /v1/aci/sessions/SESSION_ID. Its `verifier_id` must be `private-ai-verifier/phala-direct/v1` and its `endpoint` one of Phala's machines.",
         "Read the provider's verification document for what its verifier proves."
       ],
       "limits": [
+        "The `provider` field is applied by the control plane, which is not attested (boundary/other-components). The receipt, which the gateway writes, shows after the fact which machine served a request.",
         "What a provider's attestation proves differs by provider."
       ]
     },
