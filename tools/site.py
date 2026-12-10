@@ -198,25 +198,27 @@ def check_steps(gateway, model=None, other_providers=True):
     repository = MODELS_URL.removeprefix("https://github.com/")
     query = gateway + (live.model_sessions_path(model) if model else "/v1/aci/sessions?model=MODEL")
     pin = '--pinnedpubkey "sha256//$(echo SPKI_SHA256 | xxd -r -p | base64)"'
-    only = f" that carries `{PROVIDER_ONLY}`" if other_providers else ""
-    body = ('{"model": "' + (model or "MODEL_ID") + '", "messages": [{"role": "user", "content": "Say ok"}], "max_tokens": 8'
-            + (", " + PROVIDER_ONLY if other_providers else "") + "}")
+    only = f", adding `{PROVIDER_ONLY}` to its JSON body" if other_providers else ""
     gateway_steps = [
-        f"Verify the gateway, following the checks of claim `gateway/measured-compose` ({SITE_URL}claims.json). In short: fetch "
-        f"`{gateway}/v1/aci/attestation?nonce=NONCE` with a nonce you chose (32 random bytes in hex) and save it as `att.json`; verify "
+        f"Verify the gateway: carry out every check of claim `gateway/measured-compose` ({SITE_URL}claims.json); its `pap verify` is an "
+        f"optional cross-check. To start, fetch `{gateway}/v1/aci/attestation?nonce=NONCE` with a nonce you chose (32 random bytes in hex) and save it as `att.json`; verify "
         "the TDX quote with its collateral, for example in a virtual environment (`python3 -m venv v && v/bin/pip install dcap-qvl`) with "
         "`v/bin/python -c \"import asyncio,json,dcap_qvl; q=bytes.fromhex(json.load(open('att.json'))['attestation']['evidence']['quote']); "
         "print(asyncio.run(dcap_qvl.get_collateral_and_verify(q)).status)\"` (it fetches the collateral from Intel; the collateral is "
-        "signed by Intel, so any source of it will do); check the nonce and the event log as the claim says; and note the payloads of "
-        "the `compose-hash` and `app-id` events and `attestation.evidence.downstream_tls_binding.spki_sha256`.",
-        "Check who can change what the gateway runs, and that what it runs is published (claims `gateway/compose-allowed-onchain` and "
-        "`gateway/compose-released`). The `app-id` payload is the address of the gateway's app contract on Base. With Foundry's `cast` "
+        "signed by Intel, so any source of it will do). Then check the nonce, the TLS key, the event log and the launcher image as the "
+        "claim says, and note the payloads of the `compose-hash` and `app-id` events and "
+        "`attestation.evidence.downstream_tls_binding.spki_sha256`.",
+        "Check who can change what the gateway runs, and that what it runs is published: carry out the checks of claims "
+        "`gateway/compose-allowed-onchain` and `gateway/compose-released`. In commands: the `app-id` payload is the address of the gateway's app contract on Base. With Foundry's `cast` "
         "and a Base RPC URL such as `https://mainnet.base.org`: `cast call 0xAPP_ID 'allowedComposeHashes(bytes32)(bool)' 0xCOMPOSE_HASH "
         "--rpc-url RPC` must print `true`; `cast call 0xAPP_ID 'owner()(address)' --rpc-url RPC` prints the owner, a Safe; on that "
         "address, `'getThreshold()(uint256)'` and `'getOwners()(address[])'` say how many of which keys must sign a change. Any JSON-RPC "
         "`eth_call` does the same; if you can make neither, report this part as not checked. Then find the gateway release whose "
-        f"`measurements.json` has that `app.compose_hash` (`gh release list -R {GATEWAY_REPOSITORY}`; tags `gateway-stable-*` and "
-        f"`gateway-rapid-*`), download it with `gh release download TAG -R {GATEWAY_REPOSITORY} -p measurements.json`, and verify it: "
+        f"`measurements.json` has that `app.compose_hash`: `for t in $(gh release list -R {GATEWAY_REPOSITORY} --limit 100 --json tagName "
+        "--jq '.[].tagName | select(startswith(\"gateway-\"))'); do echo \"$t $(gh release download $t "
+        f"-R {GATEWAY_REPOSITORY} -p measurements.json -O - 2>/dev/null | python3 -c \"import json,sys; "
+        "print(json.load(sys.stdin)['app']['compose_hash'])\" 2>/dev/null)\"; done | grep COMPOSE_HASH` prints its tag. Download it "
+        f"into an empty directory with `gh release download TAG -R {GATEWAY_REPOSITORY} -p measurements.json`, and verify it: "
         f"`gh release verify TAG -R {GATEWAY_REPOSITORY}` and `gh release verify-asset TAG measurements.json -R {GATEWAY_REPOSITORY}`.",
     ]
     machine_steps = [
@@ -225,22 +227,24 @@ def check_steps(gateway, model=None, other_providers=True):
         + ("" if model else " MODEL is the model ID with `/` written as `%2F`.")
         + f" Keep the sessions whose `verifier_id` is `{live.VERIFIER}`: each is a Phala machine the gateway has verified for this model"
         + (" (other verifiers are other providers'; see the scope above)" if other_providers else "")
-        + ". For each, note `session_id`, `endpoint`, `established_at`, `claims.extra.app_id` and `claims.extra.compose_hash`. If there "
+        + ". For each, note `session_id`, `endpoint`, `established_at` (Unix seconds), `claims.extra.app_id` and `claims.extra.compose_hash`. If there "
         "is none, no Phala machine serves this model now: report that and stop.",
         f"Verify each machine's own hardware quote. Fetch `{gateway}/v1/aci/sessions/SESSION_ID` the same pinned way. Its `evidence.data` "
-        "is a data URL: the base64 text after the comma decodes to JSON whose SHA-256 is `evidence.digest`. In that JSON, verify "
-        "`intel_quote` (hex) as you verified the gateway's quote. Replay the events of `info.tcb_info.event_log` whose `imr` is 3: each "
+        "is a data URL: the base64 text after the comma decodes to JSON whose SHA-256 is `evidence.digest` (after its `sha256:`). In that JSON, verify "
+        "`intel_quote` (hex) as you verified the gateway's quote. Replay the events of `info.tcb_info.event_log` (a list; not the "
+        "top-level `event_log`) whose `imr` is 3: each "
         "`digest` must be SHA-384 of `event_type` as 4 bytes little-endian, `:`, the `event` name, `:` and the bytes of `event_payload` "
         "(hex); a register that starts as 48 zero bytes and becomes SHA-384(register || digest) with every event must end as bytes "
         "520-568 of the quote. The payload of the `compose-hash` event must equal the session's `compose_hash` and the SHA-256 of "
         "`info.tcb_info.app_compose`; the payload of `app-id` must equal the session's `app_id`. Bytes 568-600 of the quote must be "
-        "SHA-256 of the 20 bytes of `signing_address` followed by the 32 bytes of `tls_cert_fingerprint`, which is the SHA-256 of the "
+        "SHA-256 of the 20 bytes of `signing_address` (the hex after `0x`) followed by the 32 bytes of `tls_cert_fingerprint`, both at "
+        "the top level of that JSON; the fingerprint is the SHA-256 of the "
         "machine's TLS public key. Check that the machine holds that key now: `curl -s -o /dev/null -w '%{http_code}\\n' --pinnedpubkey "
         "\"sha256//$(echo TLS_CERT_FINGERPRINT | xxd -r -p | base64)\" ENDPOINT/` prints an HTTP status (401, since you have no "
         "credential) only if the key matches. Bytes 600-632 are the gateway's nonce, not yours: this is the quote the gateway verified "
         "at `established_at`. You cannot challenge the machine with a nonce of your own, because it serves its attestation only with a "
         "credential.",
-        f"Get the accepted list: `accepted-releases.json` at the root of the default branch of {MODELS_URL}. Verify it: "
+        f"Clone {MODELS_URL}; the steps below need it. The accepted list is `accepted-releases.json` at its root, on the default branch. Verify it: "
         f"`gh attestation verify accepted-releases.json -R {repository} --cert-identity "
         f"{MODELS_URL}/.github/workflows/accepted-releases.yml@refs/heads/main --deny-self-hosted-runners`. It prints nothing unless "
         "its output is a terminal: exit status 0 means verified. Add `--format json --jq '.[].verificationResult.signature.certificate.sourceRepositoryDigest'` "
@@ -248,7 +252,7 @@ def check_steps(gateway, model=None, other_providers=True):
         "`python3 -c \"import json,sys; [print(w, r['release']) for w, e in json.load(open('accepted-releases.json'))['workloads'].items() "
         "for r in e['releases'] for a in r['apps'] if (a['app_id'], a['compose_hash']) == tuple(sys.argv[1:])]\" APP_ID COMPOSE_HASH`. "
         "It can print more than one release: each of them produces that hash. "
-        f"If it prints nothing, the machine runs no accepted release. Clone {MODELS_URL} and look for the endpoint's hostname in "
+        "If it prints nothing, the machine runs no accepted release. Look for the endpoint's hostname in "
         "`workloads/*/workload.json`: if it is there, report this step as failed for that machine; if it is not, the machine's code is "
         "not tracked there yet, so report it as a verified TEE whose code is not tied to public source. Either way the steps below do "
         "not apply to it. `enforce` in the list says whether the gateway may refuse a machine of that workload that runs no accepted "
@@ -257,16 +261,17 @@ def check_steps(gateway, model=None, other_providers=True):
         f"`gh release download TAG -R {repository} -D DIR` and verify `measurements.json` there: `gh attestation verify "
         f"measurements.json -R {repository} --cert-identity {MODELS_URL}/.github/workflows/release-publish.yml@refs/tags/TAG "
         "--deny-self-hosted-runners`. Note the commit it signed, as in the step before.",
-        f"Recompute the compose hashes from source: in a clone of {MODELS_URL}, check out the tag and confirm it is the commit "
+        "Recompute the compose hashes from source: in the clone, check out the tag and confirm it is the commit "
         "`source_commit` in `measurements.json` and the commit the release's signature names (a tag can be moved; the signature "
         "cannot). Then run `python3 tools/render.py hash WORKLOAD`. Each hash must equal that app's `compose_hash` in "
         "`measurements.json`, and the SHA-256 of the release asset `app-compose.<app_id>.json` (`sha256sum`, or `shasum -a 256` on macOS).",
         "Compare: the hash you recomputed for a machine's app must equal the `compose_hash` its session and its quote gave. What a "
         "release states holds only for the machines whose hash matches it. The app-compose's `key_provider_id`, covered by that hash, "
         "names the KMS: it equals the session's `claims.extra.kms_root_ca_public_key`, the `id` in the payload of the quote's "
-        "`key-provider` event, and that KMS's `root_ca_public_key` in `tools/kms.json` of the repository.",
+        "`key-provider` event, and the `root_ca_public_key` of one KMS in `tools/kms.json` of the repository: that one is the machine's KMS.",
         "The images in `measurements.json` must be exactly the images of each app's compose: its `image:` lines refer to `x-…-image` "
-        "anchors, which hold the references, and a Docker Hub short name such as `haproxy:TAG` is `docker.io/library/haproxy`. For every image that "
+        "anchors, which hold the references. A Docker Hub name is written short there: `haproxy:TAG` is `docker.io/library/haproxy`, and "
+        "`grafana/alloy:TAG` is `docker.io/grafana/alloy`. For every image that "
         "has a `provenance`, verify its build: `gh attestation verify oci://REPOSITORY@DIGEST -R PROVENANCE_REPOSITORY --cert-identity "
         "https://github.com/PROVENANCE_REPOSITORY/WORKFLOW@REF --deny-self-hosted-runners`, with REPOSITORY and DIGEST from the image's "
         "entry and PROVENANCE_REPOSITORY, WORKFLOW and REF from its `provenance`. The commit the signature names must equal "
@@ -283,18 +288,18 @@ def check_steps(gateway, model=None, other_providers=True):
         "a small file has only a git SHA-1 there, so download it and hash it. Then read the compose and confirm that the serving "
         "container's entrypoint runs `sh /etc/weights/check.sh /etc/weights/NAME.sha256 DIRECTORY`, with DIRECTORY ending in "
         "`snapshots/REVISION`, for every set it loads, and starts the engine with `exec` only after all of them succeed (`&&`); "
-        "and that the container mounts the weight cache read-only and sets `HF_HUB_OFFLINE`. If it lists bare `model_revisions` "
+        "and that the container mounts the weight cache read-only and sets `HF_HUB_OFFLINE`. If the same container can reach that "
+        "directory some other way, by another mount or by being privileged, say so: the claim rests on the check at start, not on the "
+        "mount. If it lists bare `model_revisions` "
         "instead, without file manifests, report the weights as pinned by revision only, and note any file check the compose itself makes.",
     ]
     receipt_steps = [
         "This part is for the person to run, not you: do not ask for an API key, and do not use one you can see. One real request "
-        f"shows which machine served it. The person sends a request{only}, reads the `X-Receipt-Id` response header and fetches "
-        f"`{gateway}/v1/aci/receipts/RECEIPT_ID` with the same key. The `upstream.verified` event in the receipt's `event_log` names a "
-        "`session_id`, and that session must be one of those you checked: same `endpoint`, same `compose_hash`. If they want this, give "
-        f"them the commands, for a chat model: `curl -s -D headers.txt -o /dev/null {gateway}/v1/chat/completions -H \"Authorization: Bearer $API_KEY\" "
-        f"-H 'Content-Type: application/json' -d '{body}'`, then `curl -s -H \"Authorization: Bearer $API_KEY\" "
-        f"{gateway}/v1/aci/receipts/$(grep -i '^x-receipt-id:' headers.txt | tr -d '\\r' | cut -d' ' -f2)`, then "
-        f"`curl -s {gateway}/v1/aci/sessions/SESSION_ID`.",
+        f"shows which machine served it. The person sends a request for this model as they normally do{only}, and reads the "
+        "`X-Receipt-Id` response header (with curl, `-D headers.txt` saves the headers). They fetch the receipt with the same key: "
+        f"`curl -s -H \"Authorization: Bearer $API_KEY\" {gateway}/v1/aci/receipts/RECEIPT_ID`. The `upstream.verified` event in its "
+        "`event_log` names a `session_id`. They give you that ID, and you look the session up as in step 4: it must be one of Phala's "
+        "machines you checked, with the same `endpoint` and `compose_hash`.",
     ]
     lines, number = [], 0
     for title, steps in (("Part 1: the gateway you connect to", gateway_steps),

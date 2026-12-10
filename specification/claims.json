@@ -33,10 +33,10 @@
       ],
       "check": [
         "Fetch the attestation with a fresh nonce. Verify the TDX quote in `attestation.evidence` with a TDX quote verifier, including its collateral (TCB info, QE identity, revocation lists). https://github.com/Phala-Network/dcap-qvl is one such verifier; its Python package's `get_collateral_and_verify(quote)` fetches the collateral from Intel and verifies both. The collateral is signed by Intel, so it may come from any server. Checking only the quote's signature chain by hand leaves the collateral unchecked.",
-        "Nonce: SHA-256 of the exact bytes `{\"keyset_digest\":\"DIGEST\",\"nonce\":\"NONCE\",\"purpose\":\"aci.report_data.v1\"}`, with DIGEST the report's `workload_keyset_digest` as it appears, including its `sha256:` prefix, must equal `attestation.report_data` and the first 32 bytes of the quote's report data. The other 32 bytes are zero. https://github.com/Dstack-TEE/private-ai-gateway/blob/main/docs/e2ee-v2.1-migration.md gives the full procedure.",
+        "Nonce: SHA-256 of the exact bytes `{\"keyset_digest\":\"DIGEST\",\"nonce\":\"NONCE\",\"purpose\":\"aci.report_data.v1\"}`, with DIGEST the `workload_keyset_digest` at the top level of the response as it appears, including its `sha256:` prefix, must equal `attestation.report_data` and the first 32 bytes of the quote's report data. The other 32 bytes are zero. https://github.com/Dstack-TEE/private-ai-gateway/blob/main/docs/e2ee-v2.1-migration.md gives the full procedure.",
         "TLS key: SHA-256 of the DER public key (SPKI) of the certificate you connected to must equal `attestation.evidence.downstream_tls_binding.spki_sha256`. With openssl: `openssl s_client -connect inference.phala.com:443 </dev/null 2>/dev/null | openssl x509 -pubkey -noout | openssl pkey -pubin -outform DER | openssl dgst -sha256`. That shows the key of one connection; read the session list and anything else you rely on over a connection pinned to this key, for example `curl --pinnedpubkey \"sha256//$(echo SPKI_SHA256 | xxd -r -p | base64)\"`, which refuses any other key.",
-        "`evidence.event_log` is a JSON string holding a list of events. Replay them into RTMR0-3 (each event extends its register `imr`: new = SHA-384(old || digest)) and compare with the quote. For each RTMR3 event also check that its `digest` is SHA-384 of `event_type` as 4 bytes little-endian, `:`, the `event` name, `:` and the bytes of `event_payload` (hex); only then is the payload bound to the quote. The event format is dstack's; a port is in the gateway repository at clients/verifier-ts/src/dstack-event-log.ts.",
-        "Check that SHA-256 of `evidence.app_compose` equals the compose-hash event.",
+        "`attestation.evidence.event_log` is a JSON string holding a list of events. Replay them into RTMR0-3 (each event extends its register `imr`: new = SHA-384(old || digest)) and compare with the quote. For each RTMR3 event also check that its `digest` is SHA-384 of `event_type` as 4 bytes little-endian, `:`, the `event` name, `:` and the bytes of `event_payload` (hex); only then is the payload bound to the quote. The event format is dstack's; a port is in the gateway repository at clients/verifier-ts/src/dstack-event-log.ts.",
+        "Check that SHA-256 of `attestation.evidence.app_compose` equals the compose-hash event.",
         "Check the launcher image's build provenance: `gh attestation verify oci://LAUNCHER_IMAGE --repo redpill-ai/private-ai-launcher --signer-workflow redpill-ai/private-ai-launcher/.github/workflows/build-image.yml --deny-self-hosted-runners`, with LAUNCHER_IMAGE the launcher image the compose names (`app.launcher_image` in a release's measurements.json).",
         "The gateway project's own verifier runs the quote, nonce and TLS-key checks in one command: `pap verify https://inference.phala.com --accept-compose COMPOSE_HASH` (https://github.com/Dstack-TEE/private-ai-gateway/blob/main/docs/quickstart.md). Use it to cross-check your own result, not in place of it."
       ],
@@ -75,7 +75,7 @@
       "check": [
         "Find the gateway release (tags gateway-stable-* and gateway-rapid-*, earlier gateway-prod-*; `gh release list -R Dstack-TEE/private-ai-gateway`) whose measurements.json `app.compose_hash` equals the compose-hash event. Then compare: `app.app_id` with the app-id event; `kms.ca_public_key` with `id` in the key-provider event, whose payload is hex-encoded JSON; `os.image_hash` with the os-image-hash event; `os.mrtd` and `os.rtmr0`-`rtmr2` with the quote; `tls` for the hostname with the TLS key. The gateway's own tool compares measurements only, not the quote, the nonce or the TLS key: https://github.com/Dstack-TEE/private-ai-gateway/blob/main/docs/gateway-measurements.md",
         "Check that the release's files are the ones it published: `gh release verify TAG -R Dstack-TEE/private-ai-gateway`, then `gh release verify-asset TAG FILE -R Dstack-TEE/private-ai-gateway` for measurements.json, app_compose.json and docker-compose.yml. GitHub signs this attestation for an immutable release; it names the tag, its commit and each asset's SHA-256. `gh attestation verify` finds nothing for these files, because they are not build outputs.",
-        "Read the hashes added since that block: `cast logs --address 0xAPP_ID --from-block FROM --to-block TO 'ComposeHashAdded(bytes32)' --rpc-url RPC`, in ranges the node accepts (https://base-rpc.publicnode.com takes 50,000 blocks at a time), from block 65374500 to the latest. The `data` of each event is a hash, and each must be the `app.compose_hash` of a release."
+        "Read the hashes added since that block: `H=$(cast block-number --rpc-url RPC); f=65374500; while [ $f -le $H ]; do t=$((f+49999)); cast logs --address 0xAPP_ID --from-block $f --to-block $((t<H?t:H)) 'ComposeHashAdded(bytes32)' --rpc-url RPC; f=$((f+50000)); done`. It asks for 50,000 blocks at a time, which https://base-rpc.publicnode.com accepts. The `data` of each event is a hash, and each must be the `app.compose_hash` of a release."
       ],
       "limits": [
         "The release attestation shows that the files are the ones the release published. It does not show how their values were produced: a maintainer extracts them from an attestation report and attaches them. Releases published before immutable releases were enabled (gateway-prod-2026-11-21 and earlier, and gateway-rapid-2026-12-01) have none.",
@@ -306,15 +306,14 @@
       "level": "cryptographic",
       "claim": "For a CVM with GPUs, the gateway verified dstack's boot-time GPU attestation in RTMR3 (bound to the CPU TDX quote) covering every attested GPU in confidential-computing or Protected PCIe mode with secure boot on and debug disabled; for a CPU-only CVM, it rejected any GPU evidence.",
       "evidence": [
-        "`claims.gpu_attested` and `claims.extra.gpu_boot_attestation`, `claims.extra.num_gpus`, and the supplemental runtime NRAS fields (`gpu_verified`, `gpu_arch`) of the session at /v1/aci/sessions",
+        "`claims.no_unattested_accelerators`, `claims.extra.num_gpus` and `claims.extra.gpu_boot_attestation` (`cc_mode`, `secboot`, `dbgstat`, `devices`) of the session at /v1/aci/sessions",
         "https://github.com/Dstack-TEE/private-ai-gateway/blob/main/docs/providers/phala-direct/verification.md"
       ],
       "check": [
-        "Verify gateway/measured-compose, then read `claims.gpu_attested`, `claims.extra.num_gpus` and `claims.extra.gpu_boot_attestation` in the session at /v1/aci/sessions."
+        "Verify gateway/measured-compose, then read `claims.no_unattested_accelerators`, `claims.extra.num_gpus` and `claims.extra.gpu_boot_attestation` in the session at /v1/aci/sessions."
       ],
       "limits": [
         "Boot-time GPU attestation binds the GPUs to the serving CVM's quote, though it does not prove which individual GPU served a specific request.",
-        "Runtime NVIDIA NRAS evidence (`gpu_verified`) is recorded as a supplemental claim and is not bound to the serving CPU TEE.",
         "A workload that runs on CPU only has `num_gpus` 0 and `gpu_boot_attestation` null; this claim does not apply to it."
       ]
     },

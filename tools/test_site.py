@@ -262,6 +262,7 @@ class Models(unittest.TestCase):
         self.assertNotIn("stays on them", step)
         task = site.task_markdown(site.model_rows(DOCUMENT, live)[0], "https://gateway.example.com")
         self.assertNotIn('"provider"', task)
+        self.assertIn("sends a request for this model as they normally do, and reads", task)
 
     def test_a_task_is_complete_in_itself_and_gives_no_verdict_to_trust(self):
         demo, other, idle = site.model_rows(DOCUMENT, self.live())
@@ -367,7 +368,7 @@ class Models(unittest.TestCase):
                  "| `demo/2026-12-01` |  | `" + "c" * 40 + "` | `" + ONE + "` | `" + "a" * 64 + "` |", "*The specification begins here.*"]
         places = [markdown.index(text) for text in order]
         self.assertEqual(places, sorted(places))
-        self.assertEqual(markdown.count("Verify the gateway, following the checks"), 1)  # the steps are written once
+        self.assertEqual(markdown.count("Verify the gateway: carry out every check"), 1)  # the steps are written once
         self.assertIn(site.SITE_URL + "tasks/MODEL_ID.md", markdown)
         past = site.page_markdown(site.working_files(), None)
         self.assertNotIn("## The check", past)  # a past revision carries no current state

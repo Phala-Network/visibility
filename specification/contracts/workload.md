@@ -172,15 +172,14 @@ For a CVM with GPUs, the gateway verified dstack's boot-time GPU attestation in 
 
 **Evidence**
 
-- `claims.gpu_attested` and `claims.extra.gpu_boot_attestation`, `claims.extra.num_gpus`, and the supplemental runtime NRAS fields (`gpu_verified`, `gpu_arch`) of the session at /v1/aci/sessions
+- `claims.no_unattested_accelerators`, `claims.extra.num_gpus` and `claims.extra.gpu_boot_attestation` (`cc_mode`, `secboot`, `dbgstat`, `devices`) of the session at /v1/aci/sessions
 - https://github.com/Dstack-TEE/private-ai-gateway/blob/main/docs/providers/phala-direct/verification.md
 
 **Check**
 
-1. Verify gateway/measured-compose, then read `claims.gpu_attested`, `claims.extra.num_gpus` and `claims.extra.gpu_boot_attestation` in the session at /v1/aci/sessions.
+1. Verify gateway/measured-compose, then read `claims.no_unattested_accelerators`, `claims.extra.num_gpus` and `claims.extra.gpu_boot_attestation` in the session at /v1/aci/sessions.
 
 **Limits**
 
 - Boot-time GPU attestation binds the GPUs to the serving CVM's quote, though it does not prove which individual GPU served a specific request.
-- Runtime NVIDIA NRAS evidence (`gpu_verified`) is recorded as a supplemental claim and is not bound to the serving CPU TEE.
 - A workload that runs on CPU only has `num_gpus` 0 and `gpu_boot_attestation` null; this claim does not apply to it.
