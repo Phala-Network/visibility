@@ -8,8 +8,8 @@ workloads that need GPUs also use NVIDIA confidential GPUs.
 and binds its connection to it. Before forwarding, the gateway's measured code verifies the model workload's
 quote and binds that connection too. Trust in the second hop therefore follows from the gateway's code, not
 from a check the client ran. Model workloads require a credential on every path, including the one that serves
-their attestation, so an outside party cannot fetch a model workload's quote directly. The gateway publishes
-what it verified at `/v1/aci/sessions`.
+their attestation, so an outside party cannot ask a model workload for a quote. The gateway publishes what it
+verified at `/v1/aci/sessions`, including each workload's quote, which anyone can verify again.
 
 **A quote identifies a compose, not a promise.** dstack measures one document per CVM, the app-compose: the
 Docker Compose file plus a few settings. Its SHA-256 is the *compose hash*, and it is in the quote. Everything

@@ -24,21 +24,24 @@ This model covers requests that enter on a TEE-only hostname. A hostname is TEE-
 
 ## `boundary/third-party-providers`
 
-Some models are served by other confidential-inference providers. The gateway verifies each by that provider's own scheme before forwarding; their software is not released or tracked here.
+On inference.phala.com and api.redpill.ai the gateway can hand some models to other confidential-inference providers. It verifies each by that provider's own scheme before forwarding; their software is not released or tracked here. A request that carries `"provider": {"only": ["phala"]}` stays on Phala's machines.
 
 **Level:** `declared`. Not checkable from outside today. Phala's statement.
 
 **Evidence**
 
 - `providers` in https://inference.phala.com/v1/models
+- The receipt of a request: the `X-Receipt-Id` response header, then /v1/aci/receipts/RECEIPT_ID with the same API key. Its `upstream.verified` event names the session that served the request
 - https://github.com/Dstack-TEE/private-ai-gateway/tree/main/docs/providers
 
 **Check**
 
-1. Read the provider's verification document for what its verifier proves.
+1. For a request of your own: send it with the `provider` field, fetch its receipt, and look up the session it names at /v1/aci/sessions/SESSION_ID. Its `verifier_id` must be `private-ai-verifier/phala-direct/v1` and its `endpoint` one of Phala's machines.
+2. Read the provider's verification document for what its verifier proves.
 
 **Limits**
 
+- The `provider` field is applied by the control plane, which is not attested (boundary/other-components). The receipt, which the gateway writes, shows after the fact which machine served a request.
 - What a provider's attestation proves differs by provider.
 
 ## `boundary/untracked-workloads`

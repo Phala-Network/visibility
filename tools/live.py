@@ -3,6 +3,8 @@
 
     live.py --models PATH [--gateway URL] [--sessions FILE] [--out live.json] [--strict]
 
+GATEWAY, by default DEFAULT_GATEWAY below, is the one place that names the entry the site describes.
+
 The gateway verifies each upstream CVM's TDX quote before forwarding and lists the results at /v1/aci/sessions,
 without authentication. For every session of the `phala-direct` verifier this reads the attested compose hash and
 looks it up in PATH, a clone of confidential-models with its tags. A session belongs to the app (a dstack app of a
@@ -12,6 +14,10 @@ workload, named by its app ID) whose domain its endpoint is:
     not-accepted   the hash is the app's in a release that the list does not hold (revoked, or not yet accepted)
     unknown        the endpoint is a tracked app's, and no release of its workload renders that hash
     untracked      the endpoint belongs to no workload in confidential-models
+
+It also reads the gateway's model lists and, for every model they give Phala as a provider, asks the gateway which
+sessions serve that model ID (/v1/aci/sessions?model=ID). The result lists, per model ID, the Phala sessions the
+gateway holds for it, classified the same way; a model with none has no Phala machine serving it now.
 
 Hashes are recomputed from the tagged source with that tag's own renderer, so this does not depend on release
 assets. accepted-releases.json must carry the signature that confidential-models' accepted-releases
@@ -37,6 +43,8 @@ from pathlib import Path
 
 SCHEMA = "live/v1"
 VERIFIER = "private-ai-verifier/phala-direct/v1"
+PROVIDER = "phala"  # how the gateway's model lists name the provider whose sessions VERIFIER checks
+MODEL_LISTS = ("/v1/models", "/v1/embeddings/models")
 DEFAULT_GATEWAY = "https://inference.phala.com"
 FAILING = ("not-accepted", "unknown")
 MODELS_REPOSITORY = "Phala-Network/confidential-models"
@@ -109,17 +117,40 @@ def load_models(models, verify=signed_on_main):
     return workloads
 
 
-def fetch_sessions(gateway):
-    request = urllib.request.Request(gateway.rstrip("/") + "/v1/aci/sessions", headers={"User-Agent": "visibility-live/1"})
+def fetch(gateway, path):
+    request = urllib.request.Request(gateway.rstrip("/") + path, headers={"User-Agent": "visibility-live/1"})
     with urllib.request.urlopen(request, timeout=60) as response:
         return json.load(response)
+
+
+def fetch_sessions(gateway):
+    return fetch(gateway, "/v1/aci/sessions")
+
+
+def model_sessions_path(model):
+    return "/v1/aci/sessions?model=" + urllib.parse.quote(model, safe="")
+
+
+def fetch_models(gateway, fetch=fetch):
+    """Every model ID the gateway lists with Phala as a provider, sorted, each with the sessions the gateway names for it.
+
+    [{"id", "providers", "document"}]: `document` is the gateway's answer to the per-model session query.
+    """
+    providers = {}
+    for path in MODEL_LISTS:
+        for entry in fetch(gateway, path).get("data", []):
+            if PROVIDER in (entry.get("providers") or []):
+                providers[entry["id"]] = sorted(entry["providers"])
+    return [{"id": model, "providers": providers[model], "document": fetch(gateway, model_sessions_path(model))}
+            for model in sorted(providers)]
 
 
 def classify(session, workloads):
     extra = session.get("claims", {}).get("extra", {})
     host = urllib.parse.urlsplit(session.get("endpoint", "")).hostname or ""
     compose_hash = extra.get("compose_hash")
-    row = {"endpoint": host, "upstream_name": session.get("upstream_name"), "model": extra.get("canonical_model_id"),
+    row = {"endpoint": host, "session_id": session.get("session_id"), "upstream_name": session.get("upstream_name"),
+           "model": extra.get("canonical_model_id"),
            "compose_hash": compose_hash, "os_image_hash": extra.get("os_image_hash"),
            "established_at": session.get("established_at"), "expires_at": session.get("expires_at"),
            "workload": None, "app_id": None, "release": None}
@@ -141,10 +172,16 @@ def classify(session, workloads):
     return row
 
 
-def compare(document, workloads, gateway, now=None):
+def classified(document, workloads):
+    """The Phala sessions of a session list, classified and in a stable order."""
     sessions = [session for session in document.get("sessions", []) if session.get("verifier_id") == VERIFIER]
-    rows = sorted((classify(session, workloads) for session in sessions),
+    return sorted((classify(session, workloads) for session in sessions),
                   key=lambda row: (row["status"], row["endpoint"], row["upstream_name"] or ""))
+
+
+def compare(document, workloads, gateway, now=None, models=None):
+    """The report. `models` is what fetch_models returned, or None when only a session list is at hand."""
+    rows = classified(document, workloads)
     seen = {(row["workload"], row["app_id"]) for row in rows if row["workload"]}
     silent = sorted(f"{name}/{app_id}" for name, workload in workloads.items()
                     for app_id in set(workload["domains"].values()) if (name, app_id) not in seen)
@@ -160,6 +197,9 @@ def compare(document, workloads, gateway, now=None):
         "counts": counts,
         "no_session": silent,
         "sessions": rows,
+        "models": None if models is None else [
+            {"id": model["id"], "providers": model["providers"], "sessions": classified(model["document"], workloads)}
+            for model in models],
     }
 
 
@@ -174,10 +214,11 @@ def main(argv=None):
     try:
         workloads = load_models(args.models)
         document = json.loads(args.sessions.read_text()) if args.sessions else fetch_sessions(args.gateway)
+        models = None if args.sessions else fetch_models(args.gateway)
     except (LiveError, subprocess.CalledProcessError, OSError, ValueError) as error:
         print(f"error: {error}", file=sys.stderr)
         return 2
-    result = compare(document, workloads, args.gateway)
+    result = compare(document, workloads, args.gateway, models=models)
     text = json.dumps(result, indent=2, ensure_ascii=False) + "\n"
     if args.out:
         args.out.write_text(text)

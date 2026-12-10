@@ -40,6 +40,11 @@ release assets. The session list is trusted as served: verify the gateway's own 
 (`/v1/aci/attestation`) first. A CVM the gateway currently has no session for is listed under `no_session`; this
 check says nothing about it.
 
+It also reads the gateway's model lists and, for every model they give Phala as a provider, asks the gateway
+which sessions serve that model ID (`/v1/aci/sessions?model=ID`). `models` in the result holds, per model ID, the
+Phala sessions for it, classified as above. The site's list is built from that: one row per model ID, and a model
+with no Phala session has no machine serving it now.
+
 The `Publish site` workflow runs this comparison about every hour, and on every push to `main`. It publishes the
 site with the result and keeps one issue, labelled `live-mismatch`, open while a session is `not-accepted` or
 `unknown`, or the comparison cannot run. Each run starts the next one after a wait. To refresh the site right after

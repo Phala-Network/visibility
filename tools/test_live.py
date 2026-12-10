@@ -59,6 +59,37 @@ class Compare(unittest.TestCase):
         self.assertEqual(len(got["sessions"]), 2, "other verifiers' sessions are not Phala CVMs")
 
 
+class Models(unittest.TestCase):
+    def answers(self):
+        both = {"sessions": [session("demo.one.example.com", B), session("elsewhere.example.com", A, verifier="other/v1")]}
+        return {"/v1/models": {"data": [{"id": "org/chat", "providers": ["phala", "elsewhere"]}, {"id": "org/theirs", "providers": ["elsewhere"]},
+                                        {"id": "org/quiet", "providers": ["phala"]}]},
+                "/v1/embeddings/models": {"data": [{"id": "org/embed", "providers": ["phala"]}]},
+                "/v1/aci/sessions?model=org%2Fchat": both, "/v1/aci/sessions?model=org%2Fembed": both,
+                "/v1/aci/sessions?model=org%2Fquiet": {"sessions": []}}
+
+    def test_the_models_are_the_ones_both_lists_give_phala_and_each_is_asked_for_by_its_id(self):
+        asked = []
+
+        def fetch(gateway, path):
+            asked.append(path)
+            return self.answers()[path]
+
+        models = live.fetch_models("https://gateway.example.com", fetch=fetch)
+        self.assertEqual([(model["id"], model["providers"]) for model in models],
+                         [("org/chat", ["elsewhere", "phala"]), ("org/embed", ["phala"]), ("org/quiet", ["phala"])])
+        self.assertNotIn("/v1/aci/sessions?model=org%2Ftheirs", asked)
+
+    def test_the_report_lists_per_model_its_phala_sessions_classified(self):
+        models = live.fetch_models("g", fetch=lambda gateway, path: self.answers()[path])
+        report = live.compare({"sessions": []}, WORKLOADS, "g", models=models)
+        chat, embed, quiet = report["models"]
+        self.assertEqual([(row["endpoint"], row["status"], row["release"]) for row in chat["sessions"]], [("demo.one.example.com", "accepted", "demo/2026-12-02")])
+        self.assertEqual(chat["providers"], ["elsewhere", "phala"])  # the other provider's session is not listed
+        self.assertEqual(quiet["sessions"], [])  # listed with Phala, served by no Phala machine now
+        self.assertIsNone(live.compare({"sessions": []}, WORKLOADS, "g")["models"])
+
+
 class LoadModels(unittest.TestCase):
     def clone(self, tmp):
         directory = Path(tmp) / "workloads" / "demo"
