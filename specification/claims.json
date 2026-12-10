@@ -29,15 +29,15 @@
       "claim": "The gateway CVM runs the app-compose of a published gateway release. That compose pins the launcher image by digest and the gateway source by commit.",
       "evidence": [
         "https://inference.phala.com/v1/aci/attestation?nonce=NONCE, with NONCE 32 random bytes in hex that you chose",
-        "Releases of Dstack-TEE/private-ai-gateway tagged gateway-stable-* (earlier ones gateway-prod-*): measurements.json, app_compose.json"
+        "Releases of Dstack-TEE/private-ai-gateway tagged gateway-stable-* and gateway-rapid-* (earlier ones gateway-prod-*): measurements.json, app_compose.json"
       ],
       "check": [
-        "Fetch the attestation with a fresh nonce. Verify the TDX quote in `attestation.evidence` with a TDX quote verifier, including its collateral (TCB info, QE identity, revocation lists). https://github.com/Phala-Network/dcap-qvl is one such verifier. Checking only the quote's signature chain by hand leaves the collateral unchecked.",
-        "Nonce: SHA-256 of the exact bytes `{\"keyset_digest\":\"DIGEST\",\"nonce\":\"NONCE\",\"purpose\":\"aci.report_data.v1\"}`, with DIGEST the report's `workload_keyset_digest`, must equal `attestation.report_data` and the first 32 bytes of the quote's report data. The other 32 bytes are zero. https://github.com/Dstack-TEE/private-ai-gateway/blob/main/docs/e2ee-v2.1-migration.md gives the full procedure.",
-        "TLS key: SHA-256 of the DER public key (SPKI) of the certificate you connected to must equal `attestation.evidence.downstream_tls_binding.spki_sha256`. With openssl: `openssl s_client -connect inference.phala.com:443 </dev/null 2>/dev/null | openssl x509 -pubkey -noout | openssl pkey -pubin -outform DER | openssl dgst -sha256`.",
-        "Replay `evidence.event_log` into RTMR0-3 (each event extends its register: new = SHA-384(old || digest)) and compare with the quote. The event format is dstack's; a port is in the gateway repository at clients/verifier-ts/src/dstack-event-log.ts.",
+        "Fetch the attestation with a fresh nonce. Verify the TDX quote in `attestation.evidence` with a TDX quote verifier, including its collateral (TCB info, QE identity, revocation lists). https://github.com/Phala-Network/dcap-qvl is one such verifier; its Python package's `get_collateral_and_verify(quote)` fetches the collateral from Intel and verifies both. The collateral is signed by Intel, so it may come from any server. Checking only the quote's signature chain by hand leaves the collateral unchecked.",
+        "Nonce: SHA-256 of the exact bytes `{\"keyset_digest\":\"DIGEST\",\"nonce\":\"NONCE\",\"purpose\":\"aci.report_data.v1\"}`, with DIGEST the report's `workload_keyset_digest` as it appears, including its `sha256:` prefix, must equal `attestation.report_data` and the first 32 bytes of the quote's report data. The other 32 bytes are zero. https://github.com/Dstack-TEE/private-ai-gateway/blob/main/docs/e2ee-v2.1-migration.md gives the full procedure.",
+        "TLS key: SHA-256 of the DER public key (SPKI) of the certificate you connected to must equal `attestation.evidence.downstream_tls_binding.spki_sha256`. With openssl: `openssl s_client -connect inference.phala.com:443 </dev/null 2>/dev/null | openssl x509 -pubkey -noout | openssl pkey -pubin -outform DER | openssl dgst -sha256`. That shows the key of one connection; read the session list and anything else you rely on over a connection pinned to this key, for example `curl --pinnedpubkey \"sha256//$(echo SPKI_SHA256 | xxd -r -p | base64)\"`, which refuses any other key.",
+        "`evidence.event_log` is a JSON string holding a list of events. Replay them into RTMR0-3 (each event extends its register `imr`: new = SHA-384(old || digest)) and compare with the quote. For each RTMR3 event also check that its `digest` is SHA-384 of `event_type` as 4 bytes little-endian, `:`, the `event` name, `:` and the bytes of `event_payload` (hex); only then is the payload bound to the quote. The event format is dstack's; a port is in the gateway repository at clients/verifier-ts/src/dstack-event-log.ts.",
         "Check that SHA-256 of `evidence.app_compose` equals the compose-hash event.",
-        "Find the gateway release whose measurements.json has that compose hash and compare the other measurements. The gateway's own tool compares measurements only, not the quote, the nonce or the TLS key: https://github.com/Dstack-TEE/private-ai-gateway/blob/main/docs/gateway-measurements.md"
+        "Find the gateway release (tags gateway-stable-* and gateway-rapid-*, earlier gateway-prod-*; `gh release list -R Dstack-TEE/private-ai-gateway`) whose measurements.json `app.compose_hash` equals the compose-hash event. Then compare: `app.app_id` with the app-id event; `kms.ca_public_key` with `id` in the key-provider event, whose payload is hex-encoded JSON; `os.image_hash` with the os-image-hash event; `os.mrtd` and `os.rtmr0`-`rtmr2` with the quote; `tls` for the hostname with the TLS key. The gateway's own tool compares measurements only, not the quote, the nonce or the TLS key: https://github.com/Dstack-TEE/private-ai-gateway/blob/main/docs/gateway-measurements.md"
       ],
       "limits": [
         "The release assets are attached by a maintainer and are not signed; `gh attestation verify` finds nothing for them.",
@@ -139,8 +139,8 @@
         "https://github.com/Phala-Network/confidential-models tags and accepted-releases.json"
       ],
       "check": [
-        "Verify gateway/measured-compose, so that the session list is the attested gateway's.",
-        "Find the sessions whose `endpoint` is https:// followed by one of the workload's domains, and read `claims.extra.compose_hash`.",
+        "Verify gateway/measured-compose, and read the session list over a connection pinned to the attested TLS key, so that it is the attested gateway's.",
+        "Find the sessions whose `endpoint` is https:// followed by one of the workload's domains, check that `claims.extra.app_id` is that domain's app, and read `claims.extra.compose_hash`.",
         "At each accepted tag, run `python3 tools/render.py hash WORKLOAD` and compare. tools/live.py in this repository does this for every workload."
       ],
       "limits": [
