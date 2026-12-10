@@ -1,28 +1,34 @@
-# Build and publish the static visibility site to GitHub Pages.
-# Runs on pushes to main, after each Live comparison run, and on manual dispatch.
+# Read the gateway once, compare it with the accepted releases, keep one issue open while they disagree, and
+# publish the site with that reading.
+#
+# Runs on pushes to main, on manual dispatch, and about every hour: the `next` job of each run waits and then
+# starts the following run. The wait is the `hourly` environment's timer, so no runner is held meanwhile. The
+# schedule below is not what keeps the hour: scheduled workflows start far less often than their cron says. It only
+# restarts the chain if it ever stops.
 name: Publish site
 
 on:
   push:
     branches: [main]
-  workflow_run:
-    workflows: [Live comparison]
-    types: [completed]
+  schedule:
+    - cron: '23 * * * *'
   workflow_dispatch:
 
 permissions: {}
-
-concurrency:
-  group: pages
-  cancel-in-progress: true
 
 jobs:
   build:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
+    # A newer run replaces an older one that has not finished building.
+    concurrency:
+      group: pages-build
+      cancel-in-progress: true
     permissions:
       contents: read
       attestations: read
+    outputs:
+      compare: ${{ steps.compare.outputs.status }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -37,13 +43,15 @@ jobs:
           persist-credentials: false
 
       - name: Run live comparison
+        id: compare
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ github.token }} # only to read confidential-models' public attestations
         run: |
           set +e
           python3 tools/live.py --models confidential-models --out live.json
           status=$?
           set -e
+          echo "status=$status" >> "$GITHUB_OUTPUT"
           # Exit 1 means a mismatch was observed: still publish the site so it is visible.
           # Exit 2 means the check could not run or the accepted list signature failed.
           if [ "$status" -gt 1 ]; then
@@ -75,6 +83,9 @@ jobs:
     needs: build
     runs-on: ubuntu-24.04
     timeout-minutes: 5
+    concurrency:
+      group: pages-deploy
+      cancel-in-progress: false
     permissions:
       pages: write
       id-token: write
@@ -84,3 +95,55 @@ jobs:
     steps:
       - id: deployment
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
+
+  # One issue stays open while a running CVM matches no accepted release, or the comparison cannot run.
+  reconcile-issue:
+    needs: build
+    if: ${{ !cancelled() && needs.build.result != 'cancelled' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    steps:
+      - uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8
+        env:
+          COMPARE: ${{ needs.build.outputs.compare }}
+        with:
+          script: |
+            const repo = context.repo;
+            const label = 'live-mismatch';
+            const title = 'A running CVM does not match an accepted release';
+            const issues = await github.paginate(github.rest.issues.listForRepo, {...repo, labels: label, state: 'open', per_page: 100});
+            const issue = issues.find(item => !item.pull_request && item.title === title);
+            if (process.env.COMPARE === '0') {
+              if (issue) await github.rest.issues.update({...repo, issue_number: issue.number, state: 'closed'});
+              return;
+            }
+            try {
+              await github.rest.issues.getLabel({...repo, name: label});
+            } catch (error) {
+              if (error.status !== 404) throw error;
+              await github.rest.issues.createLabel({...repo, name: label, color: 'B60205'});
+            }
+            const run = `${context.serverUrl}/${repo.owner}/${repo.repo}/actions/runs/${context.runId}`;
+            const body = `The live comparison failed. [Workflow run](${run})`;
+            if (issue) await github.rest.issues.update({...repo, issue_number: issue.number, body});
+            else await github.rest.issues.create({...repo, title, body, labels: [label]});
+
+  # Start the next run after the `hourly` environment's wait timer. A newer run's `next` replaces a waiting one, so
+  # there is one chain however a run was started. It runs after a failed build too: one bad hour does not end it.
+  next:
+    needs: [build, deploy]
+    if: ${{ !cancelled() && needs.build.result != 'cancelled' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    concurrency:
+      group: pages-next
+      cancel-in-progress: true
+    environment: hourly
+    permissions:
+      actions: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run pages.yml --repo "$GITHUB_REPOSITORY" --ref main
