@@ -199,15 +199,25 @@ def task_markdown(chain, gateway):
     lines = [f"# Check `{name}` on Phala confidential inference", "",
              f"Find out whether the confidential VMs that serve {', '.join(f'`{model}`' for model in chain['models'])} "
              f"run a release Phala has accepted. Their endpoints: {endpoints}. Report every step as passed, failed or not checked, "
-             "with the values you observed. Recompute every value yourself: nothing below is evidence.", "",
-             "1. Verify the gateway. Fetch `" + gateway + "/v1/aci/attestation?nonce=NONCE` with a nonce you chose (32 random bytes in hex), verify the TDX quote and its "
-             f"collateral, and check that the TLS key you connected to is the one the report binds. The claims `gateway/*` in {SELF_URL} "
-             "(specification/claims.json) list the full steps.",
-             f"2. Read what the gateway verified: `curl -s {gateway}/v1/aci/sessions`. For each endpoint above, find the session "
-             "whose `endpoint` it is and note its `claims.extra.compose_hash`. A session's `endpoint` is `https://` followed by the endpoint.",
+             "with the values you observed. Recompute every value yourself: nothing below is evidence. You verify the gateway and what "
+             "it reports; the gateway, not you, verifies each of these CVMs' own quote (claim `workload/compose-in-accepted-release`).", "",
+             f"1. Verify the gateway, following the checks of claim `gateway/measured-compose` in {SELF_URL} (specification/claims.json). "
+             "In short: fetch `" + gateway + "/v1/aci/attestation?nonce=NONCE` with a nonce you chose (32 random bytes in hex) and save it as "
+             "`att.json`; verify the TDX quote with its collateral, for example with `pip install dcap-qvl` and `python3 -c \"import asyncio,json,dcap_qvl; "
+             "q=bytes.fromhex(json.load(open('att.json'))['attestation']['evidence']['quote']); "
+             "print(asyncio.run(dcap_qvl.get_collateral_and_verify(q)).status)\"` (it fetches the collateral from Intel; the collateral is "
+             "signed by Intel, so any source of it will do); check the nonce, the event log and the gateway release as the claim says; and "
+             "note `attestation.evidence.downstream_tls_binding.spki_sha256`.",
+             f"2. Read what the gateway verified over a connection pinned to that key, so that the list is the attested gateway's: "
+             f"`curl -s --pinnedpubkey \"sha256//$(echo SPKI_SHA256 | xxd -r -p | base64)\" {gateway}/v1/aci/sessions` (curl refuses any "
+             "other key). For each endpoint above, find the session whose `endpoint` is `https://` followed by the endpoint, check that its "
+             "`claims.extra.app_id` is that endpoint's app ID, and note its `claims.extra.compose_hash`.",
              f"3. Get the accepted list: `accepted-releases.json` at the root of the default branch of {MODELS_URL}; the releases of this workload are under `workloads.{name}`. Verify the file: "
              f"`gh attestation verify accepted-releases.json -R {repository} --cert-identity "
-             f"{MODELS_URL}/.github/workflows/accepted-releases.yml@refs/heads/main --deny-self-hosted-runners`."]
+             f"{MODELS_URL}/.github/workflows/accepted-releases.yml@refs/heads/main --deny-self-hosted-runners`. It prints nothing unless "
+             "its output is a terminal: exit status 0 means verified. Add `--format json --jq '.[0].verificationResult.signature.certificate.sourceRepositoryDigest'` "
+             "to see the commit it signed. `enforce` says whether the gateway may refuse a CVM of these models that runs no accepted release; "
+             "the steps below do not depend on it."]
     if shown:
         if chain["common"]:
             seen = f"the compose hash of every app matches `{chain['common']['release']}`"
@@ -219,24 +229,35 @@ def task_markdown(chain, gateway):
                 seen += "; no accepted release matched app " + ", ".join(f"`{short_id(a)}`" for a in missing)
         else:
             seen = f"which release the CVMs run is unknown; the latest accepted is `{shown[0]['release']['release']}`"
-        lines += [f"4. For each release in that list (when this was written, {seen}), download its assets with "
-                  f"`gh release download TAG -R {repository}` and verify `measurements.json`: `gh attestation verify "
+        lines += [f"4. For each release in that list (when this was written, {seen}), download its assets into a directory of their own with "
+                  f"`gh release download TAG -R {repository} -D DIR` and verify `measurements.json` there: `gh attestation verify "
                   f"measurements.json -R {repository} --cert-identity {MODELS_URL}/.github/workflows/release-publish.yml@refs/tags/TAG "
-                  "--deny-self-hosted-runners`.",
-                  f"5. Recompute the compose hashes from source: check out the tag and run `python3 tools/render.py hash {name}`. Each "
-                  "must equal that app's `compose_hash` in `measurements.json`, and the SHA-256 of the release asset `app-compose.<app_id>.json` (`sha256sum`, or `shasum -a 256` on macOS).",
+                  "--deny-self-hosted-runners`. Note the commit it signed, as in step 3.",
+                  f"5. Recompute the compose hashes from source: clone {MODELS_URL}, check out the tag, and confirm it is the commit "
+                  "`source_commit` in `measurements.json` and the commit the signature in step 4 names (a tag can be moved; the signature "
+                  f"cannot). Then run `python3 tools/render.py hash {name}`. Each "
+                  "hash must equal that app's `compose_hash` in `measurements.json`, and the SHA-256 of the release asset `app-compose.<app_id>.json` (`sha256sum`, or `shasum -a 256` on macOS).",
                   "6. For each app, compare every hash from step 2 with the hashes the releases give that app. An equal hash means the "
                   "session's compose hash matches that release; what a release states holds only for the apps whose hash matches it.",
-                  "7. For every image in `measurements.json` that has a `provenance`, verify its build: `gh attestation verify "
-                  "oci://REPOSITORY@DIGEST -R PROVENANCE_REPOSITORY --deny-self-hosted-runners`, with the three values from that image's entry. An image without one is pinned "
-                  "by digest only; report it as such."]
+                  "7. The images in `measurements.json` must be exactly the `image:` references of each app's compose. For every image that "
+                  "has a `provenance`, verify its build: `gh attestation verify oci://REPOSITORY@DIGEST -R PROVENANCE_REPOSITORY --cert-identity "
+                  "https://github.com/PROVENANCE_REPOSITORY/WORKFLOW@REF --deny-self-hosted-runners`, with REPOSITORY and DIGEST from the image's "
+                  "entry and PROVENANCE_REPOSITORY, WORKFLOW and REF from its `provenance`. The commit the signature names (as in step 3) must equal "
+                  "`provenance.commit`. Without `--cert-identity`, any workflow in that repository would pass. An image without a `provenance` is "
+                  "pinned by digest only; report it as such."]
         formats = {"weights" if item["release"].get("weights") else "bare" for item in shown}
         if "weights" in formats:
-            lines.append("8. For each entry under `weights` in a release's `measurements.json`: the release asset it names as `manifest` must have the SHA-256 "
-                         "`manifest_sha256` and must equal the manifest embedded in each `app-compose.<app_id>.json` (config `weights-<name>`). "
+            lines.append("8. For each entry NAME under `weights` in a release's `measurements.json`: the release asset it names as `manifest` must have the SHA-256 "
+                         "`manifest_sha256` and must equal the manifest embedded in each `app-compose.<app_id>.json`. That manifest is in its "
+                         "`docker_compose_file`, under `configs:`, `weights-NAME:`, `content: |`, indented six spaces; for example "
+                         "`python3 -c \"import json,itertools; c=json.load(open('app-compose.APP_ID.json'))['docker_compose_file'].split(chr(10)); "
+                         "i=c.index('  weights-NAME:'); print(chr(10).join(l[6:] for l in itertools.takewhile(lambda l: l.startswith(' '*6), c[i+2:])))\" | shasum -a 256`. "
                          "Rebuild it: every line's SHA-256 must equal the file at that path in the Hugging Face repository `repository` at `revision` "
-                         "(`https://huggingface.co/REPOSITORY/resolve/REVISION/PATH`; the Hugging Face API lists a large file's SHA-256 as its LFS oid). "
-                         "Then read the compose: the serving container's entrypoint runs the check on that directory before the engine starts.")
+                         "(`https://huggingface.co/REPOSITORY/resolve/REVISION/PATH`). The Hugging Face API lists a large (LFS) file's SHA-256 as its oid; "
+                         "a small file has only a git SHA-1 there, so download it and hash it. Then read the compose and confirm that the serving "
+                         "container's entrypoint runs `sh /etc/weights/check.sh /etc/weights/NAME.sha256 DIRECTORY`, with DIRECTORY ending in "
+                         "`snapshots/REVISION`, for every set it loads, and starts the engine with `exec` only after all of them succeed (`&&`); "
+                         "and that the container mounts the weight cache read-only and sets `HF_HUB_OFFLINE`.")
         if "bare" in formats:
             lines.append(("9. " if "weights" in formats else "8. ") + "A release that lists bare `model_revisions`, without file manifests: "
                          "report its weights as pinned by revision only, and note any file check the compose itself makes.")

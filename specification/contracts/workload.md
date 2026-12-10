@@ -17,8 +17,8 @@ The compose hash the gateway verified for a tracked CVM is the hash that an acce
 
 **Check**
 
-1. Verify gateway/measured-compose, so that the session list is the attested gateway's.
-2. Find the sessions whose `endpoint` is https:// followed by one of the workload's domains, and read `claims.extra.compose_hash`.
+1. Verify gateway/measured-compose, and read the session list over a connection pinned to the attested TLS key, so that it is the attested gateway's.
+2. Find the sessions whose `endpoint` is https:// followed by one of the workload's domains, check that `claims.extra.app_id` is that domain's app, and read `claims.extra.compose_hash`.
 3. At each accepted tag, run `python3 tools/render.py hash WORKLOAD` and compare. tools/live.py in this repository does this for every workload.
 
 **Limits**
