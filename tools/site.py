@@ -129,7 +129,6 @@ def releases(models, measurements=signed_measurements):
     """What releases.json holds, from a clone of confidential-models and the signed assets of its accepted releases."""
     out = {}
     for name, workload in live.load_models(models).items():
-        document = json.loads((Path(models) / "workloads" / name / "workload.json").read_text())
         accepted = []
         for tag in workload["accepted"]:
             measured = measurements(tag)
@@ -142,8 +141,6 @@ def releases(models, measurements=signed_measurements):
                     entry[field] = measured[field]
             accepted.append(entry)
         out[name] = {
-            "models": document["models"],
-            "apps": [{"app_id": app["app_id"], "kms": app["kms"], "domains": app["domains"]} for app in document["apps"]],
             "accepted_sequence": workload["accepted_sequence"],
             "enforce": workload["enforce"],
             "accepted": accepted,
@@ -518,7 +515,6 @@ def releases_html(document):
             + "</ul></li>" for entry in workload["accepted"]) or "<li>none</li>"
         blocks.append(f'<article class="workload"><header><code>{html.escape(name)}</code>'
                       f'<span>accepted list sequence {workload["accepted_sequence"]}</span></header>'
-                      "<p>Serves " + ", ".join(f"<code>{html.escape(model)}</code>" for model in workload["models"]) + ".</p>"
                       f"<h4>Accepted releases</h4><ul>{accepted}</ul></article>")
     return "".join(blocks)
 

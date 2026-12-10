@@ -13,7 +13,7 @@ SPEC = importlib.util.spec_from_file_location("visibility_site", Path(__file__).
 site = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(site)
 
-ONE, TWO, THREE = "1" * 40, "2" * 40, "3" * 40
+ONE, TWO = "1" * 40, "2" * 40
 
 
 def machine(endpoint, status, digest, release=None, app_id=None, session="s1"):
@@ -23,7 +23,6 @@ def machine(endpoint, status, digest, release=None, app_id=None, session="s1"):
 
 
 LIVE = {"observed_at": "2026-12-03T00:00:00Z", "gateway": "https://gateway.example.com",
-        "counts": {"accepted": 1, "not-accepted": 0, "unknown": 0, "untracked": 1}, "no_session": ["demo/" + "2" * 40],
         "sessions": [machine("demo.example.com", "accepted", "a" * 64, "demo/2026-12-01", ONE),
                      machine("other.example.com", "untracked", None)],
         "models": [{"id": "demo/model-1", "providers": ["elsewhere", "phala"],
@@ -178,10 +177,7 @@ RELEASE = {"release": "demo/2026-12-01", "url": "https://example.com/r",
                 "provenance": {"repository": "Us/engine", "workflow": ".github/workflows/r.yml", "ref": "refs/tags/v1", "commit": "f" * 40}},
                {"repository": "docker.io/library/plain", "tag": "3", "digest": "sha256:" + "1" * 64, "provenance": None}]}
 DOCUMENT = {"schema": "releases/v1", "source": "s", "workloads": {"demo": {
-    "models": ["demo/model-1"], "accepted_sequence": 3, "enforce": False, "accepted": [RELEASE],
-    "apps": [{"app_id": ONE, "kms": "base", "domains": ["demo.example.com"]},
-             {"app_id": TWO, "kms": "base", "domains": ["two.example.com"]},
-             {"app_id": THREE, "kms": "fast-eth", "domains": ["three.example.com"]}]}}}
+    "accepted_sequence": 3, "enforce": False, "accepted": [RELEASE]}}}
 
 
 class Models(unittest.TestCase):
@@ -249,7 +245,6 @@ class Models(unittest.TestCase):
     def test_a_row_names_no_other_provider_no_idle_machine_and_no_count(self):
         page = site.page(site.working_files(), None, [], release_document=DOCUMENT, live_result=self.live())
         rows = page[page.index('<div class="card runs">'):page.index('id="claims"')]
-        self.assertNotIn("three.example.com", rows)  # a tracked app the gateway holds no session with
         self.assertNotIn("elsewhere", rows)  # the other provider the gateway names for demo/model-1
         self.assertNotIn("provider", rows.replace("with Phala as a provider", ""))
         self.assertNotIn(" serving,", rows)
@@ -290,7 +285,6 @@ class Models(unittest.TestCase):
         """Release A (bare revisions) and, accepted after it, release B (with weights), which gives app ONE another hash."""
         doc = json.loads(json.dumps(DOCUMENT))
         workload = doc["workloads"]["demo"]
-        workload["apps"] = workload["apps"][:1]
         newer = json.loads(json.dumps(RELEASE))
         newer.update(release="demo/2026-12-02", url="https://example.com/releases/tag/demo/2026-12-02",
                      apps=[{"app_id": ONE, "compose_hash": "5" * 64}])
@@ -349,10 +343,6 @@ class Models(unittest.TestCase):
         self.assertNotIn('class="ago"', site.model_html(bare, "g", ""))
 
     def test_releases_carry_weights_or_the_revisions_of_releases_from_before(self):
-        models = Path(tempfile.mkdtemp())
-        (models / "workloads" / "demo").mkdir(parents=True)
-        (models / "workloads" / "demo" / "workload.json").write_text(json.dumps(
-            {"models": ["demo/m"], "apps": [{"app_id": ONE, "kms": "base", "domains": ["demo.example.com"]}]}))
         loaded = {"demo": {"accepted": ["demo/a", "demo/b"], "accepted_sequence": 1, "enforce": False,
                            "releases": {"demo/a": {ONE: "a" * 64}, "demo/b": {ONE: "b" * 64}}}}
         base = {"source_commit": "c" * 40, "os": {"name": "x"}, "images": []}
@@ -361,7 +351,7 @@ class Models(unittest.TestCase):
         original = site.live.load_models
         site.live.load_models = lambda _: loaded
         try:
-            document = site.releases(models, measurements=measured.get)
+            document = site.releases("unused", measurements=measured.get)
         finally:
             site.live.load_models = original
         a, b = document["workloads"]["demo"]["accepted"]

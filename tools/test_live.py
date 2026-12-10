@@ -55,7 +55,6 @@ class Compare(unittest.TestCase):
         self.assertEqual(got["schema"], live.SCHEMA)
         self.assertEqual(got["observed_at"], "2026-12-01T00:00:00Z")
         self.assertEqual(got["counts"], {"accepted": 1, "not-accepted": 0, "unknown": 0, "untracked": 1})
-        self.assertEqual(got["no_session"], [f"demo/{TWO}"], "a tracked app the gateway has no session for is listed")
         self.assertEqual(len(got["sessions"]), 2, "other verifiers' sessions are not Phala CVMs")
 
 

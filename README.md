@@ -37,8 +37,7 @@ The command exits 1 on any `not-accepted` or `unknown` session, and with `--stri
 
 Hashes are recomputed from the tagged source with that tag's own renderer, so the result does not depend on
 release assets. The session list is trusted as served: verify the gateway's own attestation
-(`/v1/aci/attestation`) first. A CVM the gateway currently has no session for is listed under `no_session`; this
-check says nothing about it.
+(`/v1/aci/attestation`) first. The check says nothing about a CVM the gateway holds no session with.
 
 It also reads the gateway's model lists and, for every model they give Phala as a provider, asks the gateway
 which sessions serve that model ID (`/v1/aci/sessions?model=ID`). `models` in the result holds, per model ID, the

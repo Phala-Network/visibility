@@ -123,10 +123,6 @@ def fetch(gateway, path):
         return json.load(response)
 
 
-def fetch_sessions(gateway):
-    return fetch(gateway, "/v1/aci/sessions")
-
-
 def model_sessions_path(model):
     return "/v1/aci/sessions?model=" + urllib.parse.quote(model, safe="")
 
@@ -182,9 +178,6 @@ def classified(document, workloads):
 def compare(document, workloads, gateway, now=None, models=None):
     """The report. `models` is what fetch_models returned, or None when only a session list is at hand."""
     rows = classified(document, workloads)
-    seen = {(row["workload"], row["app_id"]) for row in rows if row["workload"]}
-    silent = sorted(f"{name}/{app_id}" for name, workload in workloads.items()
-                    for app_id in set(workload["domains"].values()) if (name, app_id) not in seen)
     counts = {status: sum(row["status"] == status for row in rows) for status in ("accepted", "not-accepted", "unknown", "untracked")}
     return {
         "schema": SCHEMA,
@@ -195,7 +188,6 @@ def compare(document, workloads, gateway, now=None, models=None):
                              "enforce": workload["enforce"]}
                       for name, workload in workloads.items()},
         "counts": counts,
-        "no_session": silent,
         "sessions": rows,
         "models": None if models is None else [
             {"id": model["id"], "providers": model["providers"], "sessions": classified(model["document"], workloads)}
@@ -213,7 +205,7 @@ def main(argv=None):
     args = parser.parse_args(argv)
     try:
         workloads = load_models(args.models)
-        document = json.loads(args.sessions.read_text()) if args.sessions else fetch_sessions(args.gateway)
+        document = json.loads(args.sessions.read_text()) if args.sessions else fetch(args.gateway, "/v1/aci/sessions")
         models = None if args.sessions else fetch_models(args.gateway)
     except (LiveError, subprocess.CalledProcessError, OSError, ValueError) as error:
         print(f"error: {error}", file=sys.stderr)
