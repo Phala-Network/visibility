@@ -353,6 +353,8 @@ by step, the accepted releases, and then the whole specification with the eviden
   Each has `id`, `level`, `claim`, `evidence`, `check` and `limits`.
 - {SITE_URL}live.json: what the gateway reported when the site was built: per model ID, the Phala machines it holds
   a verified session with, and how each compares with the accepted releases.
+- {SITE_URL}canary.json: when present, Phala's canary system's summary: since when it has sent decoy AWS keys to
+  each model on Phala's machines, the last 30 days, the models it covers, and every key that was used.
 - {SITE_URL}releases.json: per workload, the accepted releases and the compose hash of each app in them.
 - {SITE_URL}repos.json: every repository involved, and whether its code can reach protected data (`tcb`).
 - {SITE_URL}repo-releases.json: the releases of each repository, and every public repository of the organisations.
@@ -464,7 +466,7 @@ def releases_markdown(release_document):
     return "\n".join(lines)
 
 
-def page_markdown(files, revision=None, release_document=None, live_result=None, repo_releases=None):
+def page_markdown(files, revision=None, release_document=None, live_result=None, repo_releases=None, canary=None):
     """The whole page as one Markdown document, in the order an agent needs it."""
     head = [f"# {TITLE}"]
     if revision:
@@ -480,6 +482,8 @@ def page_markdown(files, revision=None, release_document=None, live_result=None,
         head.append(f"## The check\n\n{scope_text(gateway, other)}\n\n{check_steps(gateway, None, other)}")
         if release_document:
             head.append(releases_markdown(release_document))
+    if canary:
+        head.append(canary_markdown(canary))
     head.append("*The specification begins here.*")
     body = [text.strip() for _, text in documents(files)]
     body += [files[name].strip() for name in sorted(files) if name.startswith("contracts/") and name.endswith(".md")]
@@ -636,6 +640,13 @@ dialog h4{font-size:11.5px;letter-spacing:.06em;text-transform:uppercase;color:v
 .changes li:first-child{border-top:0}.changes .when{color:var(--muted);font-size:13px;font-variant-numeric:tabular-nums}.changes .meta{color:var(--muted);font-size:13px}
 .rels{list-style:none;padding:0;margin:0}.rels li{display:flex;flex-wrap:wrap;gap:6px 14px;align-items:baseline;padding:10px 20px;border-top:1px solid var(--line);margin:0}.rels li:first-child{border-top:0}
 .rels .tag{font-weight:600;min-width:150px}.rels .when{margin-left:auto;color:var(--muted);font-size:13px}
+.card-title{font-size:15px;margin:0 0 6px}
+.verdict{font-size:18px;font-weight:600;margin:0 0 6px;letter-spacing:-.01em}.verdict.ok{color:var(--ok)}.verdict.bad{color:var(--bad)}
+.days{display:grid;grid-template-columns:repeat(30,1fr);gap:3px;margin:14px 0 6px}.days span{height:24px;border-radius:3px}
+.days .ok,.days-key .ok{background:color-mix(in srgb,var(--ok) 75%,transparent)}.days .bad,.days-key .bad{background:var(--bad)}
+.days .gap,.days-key .gap{background:color-mix(in srgb,var(--warn) 60%,transparent)}.days .none,.days-key .none{border:1px dashed var(--line);background:transparent}
+.days-key{display:flex;flex-wrap:wrap;gap:6px 16px;font-size:12.5px;color:var(--muted);margin:0}.days-key span{display:flex;align-items:center;gap:6px}
+.days-key i{display:inline-block;width:12px;height:12px;border-radius:2px}.days-key .days-span{margin-left:auto}
 .back{display:inline-block;margin:0 0 16px;text-decoration:none;font-size:14px;font-weight:500}
 footer{margin-top:48px;padding-top:20px;border-top:1px solid var(--line);color:var(--muted);font-size:13px;line-height:1.6}
 """
@@ -895,7 +906,122 @@ def machines_sentences(machines):
     return " ".join(out)
 
 
-def model_html(entry, gateway, base):
+CANARY_SELFTEST_STALE = 26 * 3600  # the self-test runs daily; past this the alarm path is not proven
+CANARY_DAYS = 30
+
+
+def canary_day(summary):
+    """The day the canary summary was written, as a date."""
+    return datetime.date.fromisoformat(summary["generated_at"][:10])
+
+
+def canary_model(summary, model):
+    """(dot, sentence) on one model's canary requests, for its row; None when the summary does not name it."""
+    if not summary:
+        return None
+    reasons = {entry["model"]: entry["reason"] for entry in summary.get("not_covered", [])}
+    if model in reasons:
+        return "idle", f"Not covered yet: the model {html.escape(reasons[model])}, and a decoy travels in text."
+    entry = next((entry for entry in summary.get("models", []) if entry["model"] == model), None)
+    if not entry:
+        return None
+    used = [use for use in summary.get("uses", []) if use["model"] == model]
+    if used:
+        last = used[-1]
+        return "bad", (f"A decoy key sent to this model on {html.escape(last['sent_on'])} was used, first at "
+                       f"{utc_text(last['first_used_at'])}: {last['calls']} calls so far. See Canary requests below.")
+    if not entry["ok"]:
+        since = f" since {utc_text(entry['last_ok_at'])}" if entry.get("last_ok_at") else " yet"
+        return "part", f"No request carrying a decoy key has reached this model{since}."
+    return "ok", (f"Every hour a request carrying a decoy AWS key reaches this model, the last at "
+                  f"{utc_text(entry['last_ok_at'])}. None of its keys has been used.")
+
+
+def canary_html(summary, base):
+    """Step "canary requests": the verdict, thirty days at a glance, only what is wrong, and the uses."""
+    code = lambda value: f"<code>{html.escape(value)}</code>"  # noqa: E731
+    today = canary_day(summary)
+    since = datetime.date.fromisoformat(summary["watching_since"])
+    watched = (today - since).days + 1
+    models, uses = summary.get("models", []), summary.get("uses", [])
+    if uses:
+        last = uses[-1]
+        verdict = (f'<p class="verdict bad">A decoy key for {code(last["model"])} was used on {last["first_used_at"][:10]}.</p>'
+                   + (f'<p class="note">{len(uses)} decoy keys have been used since {since.isoformat()}.</p>' if len(uses) > 1 else ""))
+    else:
+        verdict = (f'<p class="verdict ok">No decoy key has been used in the {watched} {"day" if watched == 1 else "days"} '
+                   f'since {since.isoformat()}.</p>')
+    seen = summary.get("selftest_seen_at")
+    proof = (f'<p class="observed">The alarm was last proven to work {ago(seen, stale=CANARY_SELFTEST_STALE)}'
+             f'<time datetime="{html.escape(seen)}">{utc_text(seen)}</time>: the daily self-test used a test key, and the '
+             'detector saw it.<span class="late"> That is more than a day ago: until the next self-test passes, a used key '
+             'could go unnoticed.</span></p>') if seen else (
+             '<p class="observed stale">The self-test has not passed yet, so the alarm is not proven to work.</p>')
+    states = {entry["day"]: entry for entry in summary.get("days", [])}
+    cells = []
+    for back in range(CANARY_DAYS - 1, -1, -1):
+        day = (today - datetime.timedelta(days=back)).isoformat()
+        entry = states.get(day)
+        if day < since.isoformat() or not entry:
+            kind, label = "none", "not watched yet"
+        elif entry["used"]:
+            kind, label = "bad", "a decoy key was used"
+        elif not entry["probed"] or not entry["selftest"]:
+            kind, label = "gap", "probe or self-test missing"
+        else:
+            kind, label = "ok", "probed, alarm proven, no key used"
+        cells.append(f'<span class="{kind}" title="{day}: {label}"></span>')
+    strip = (f'<div class="days" role="img" aria-label="The last {CANARY_DAYS} days, one cell each">{"".join(cells)}</div>'
+             f'<p class="days-key"><span><i class="ok"></i>no key used</span><span><i class="bad"></i>a key was used</span>'
+             f'<span><i class="gap"></i>probe or self-test missing</span><span><i class="none"></i>not watched yet</span>'
+             f'<span class="days-span">{CANARY_DAYS} days to {today.isoformat()}</span></p>')
+    wrong = [f"No request carrying a decoy key has reached {code(entry['model'])}"
+             + (f" since {utc_text(entry['last_ok_at'])}." if entry.get("last_ok_at") else " yet.")
+             for entry in models if not entry["ok"]]
+    uncovered = summary.get("not_covered", [])
+    if uncovered:
+        wrong.append("Not covered yet, because they take no text: " + ", ".join(code(entry["model"]) for entry in uncovered) + ".")
+    exceptions = ("<ul>" + "".join(f"<li>{line}</li>" for line in wrong) + "</ul>") if wrong else (
+        "<p>Every model on Phala's machines that takes text is covered.</p>")
+    rows = "".join(f'<tr><td>{utc_text(use["first_used_at"])}</td><td>{code(use["model"])}</td><td>{html.escape(use["sent_on"])}</td>'
+                   f'<td>{use["calls"]}</td></tr>' for use in reversed(uses))
+    used = (f'<div class="card"><h3 class="card-title">Decoy keys that were used</h3><p class="note">Each key travels only in the '
+            'requests of one model on one day, so a use says which requests were read.</p><div class="scroll"><table><thead><tr>'
+            f'<th>First used</th><th>Model</th><th>Sent on</th><th>Calls</th></tr></thead><tbody>{rows}</tbody></table></div></div>'
+            ) if uses else ""
+    return (f'<div class="card canary">{verdict}<p class="note">Every hour each of the {len(models)} models on Phala\'s machines '
+            f'that take text gets a request carrying a decoy AWS key.</p>{proof}{strip}</div>'
+            f'<div class="card"><h3 class="card-title">What needs attention</h3>{exceptions}</div>{used}'
+            '<p class="note">What this does not show: a canary samples, so no use does not mean nothing leaked; it catches '
+            "whoever tries a key, not whoever only reads; and it is Phala's own record, which you cannot check from here "
+            f'(<a href="#contract-canary">claims</a>). To check without trusting us, put a decoy key of your own in your '
+            'requests.</p>')
+
+
+def canary_markdown(summary):
+    """The canary section for page.md."""
+    today, since = canary_day(summary), summary["watching_since"]
+    uses = summary.get("uses", [])
+    lines = ["## Canary requests", "",
+             f"What Phala's canary system reported at {summary['generated_at']} (claims `canary/*`, `declared`). Every hour each "
+             "model on Phala's machines that takes text gets a request carrying a decoy AWS key; a use of one means the "
+             "request was read somewhere on its way.", ""]
+    if uses:
+        lines += [f"Decoy keys used since {since}:", "", "| First used | Model | Sent on | Calls |", "| --- | --- | --- | --- |"]
+        lines += [f"| {use['first_used_at']} | `{use['model']}` | {use['sent_on']} | {use['calls']} |" for use in uses]
+    else:
+        lines.append(f"No decoy key has been used from {since} to {today.isoformat()}.")
+    lines += ["", f"The self-test last proved the alarm at {summary.get('selftest_seen_at') or 'never'}."]
+    stale = [entry["model"] for entry in summary.get("models", []) if not entry["ok"]]
+    if stale:
+        lines.append("Not reached by a probe in the last hours: " + ", ".join(f"`{model}`" for model in stale) + ".")
+    uncovered = [entry["model"] for entry in summary.get("not_covered", [])]
+    if uncovered:
+        lines.append("Not covered yet, because they take no text: " + ", ".join(f"`{model}`" for model in uncovered) + ".")
+    return "\n".join(lines)
+
+
+def model_html(entry, gateway, base, canary=None):
     """One model: a row that says what Phala's machines serving it run, and opens into the evidence and a check."""
     model, key, state = entry["id"], slug(entry["id"]), entry["state"]
     code = lambda value: f"<code>{html.escape(value)}</code>"  # noqa: E731
@@ -912,6 +1038,9 @@ def model_html(entry, gateway, base):
     steps = [(dot, "Phala's machines that serve this model", text,
               f'<a href="{ask}">ask the gateway now</a> (read it over a connection pinned to the gateway\'s attested key), and '
               "<code>python3 tools/render.py hash WORKLOAD</code> at the release tag.")]
+    line = canary_model(canary, model)
+    if line:
+        steps.append((line[0], "Canary requests", line[1], '<a href="#canary">Canary requests</a>, from Phala\'s canary system\'s summary.'))
     for release in entry["releases"]:
         steps += release_steps(release)
     items = "".join(f'<li class="{dot}"><h4>{html.escape(title)}</h4><p>{text}</p><p class="how">Check: {how}</p></li>'
@@ -927,7 +1056,7 @@ def model_html(entry, gateway, base):
             '</div></details>')
 
 
-def running_html(release_document, live_result, base):
+def running_html(release_document, live_result, base, canary=None):
     """Step "what is running now": three sentences (when it was read, a summary, what it covers), then one row per model."""
     gateway = (live_result or {}).get("gateway", live.DEFAULT_GATEWAY)
     found = model_rows(release_document, live_result)
@@ -949,12 +1078,13 @@ def running_html(release_document, live_result, base):
              '<span class="late"> That is more than two hours ago: the hourly refresh has not run, so this may be out of date.</span></p>'
              f'<p class="note">{summary}</p>'
              f'<p class="note">{rich(scope_text(gateway, mixed(found)))}</p>')
-    rows = "".join(model_html(entry, gateway, base) for entry in found)
+    rows = "".join(model_html(entry, gateway, base, canary) for entry in found)
     return (f'{intro}<div class="card runs"><div class="runhead"><span>Model</span><span>Phala\'s machines</span>'
             f'<span>Release</span></div>{rows}</div>')
 
 
-def page(files, revision, revisions, base="", release_document=None, live_result=None, repo_pages=False, repo_releases=None):
+def page(files, revision, revisions, base="", release_document=None, live_result=None, repo_pages=False, repo_releases=None,
+         canary=None):
     """One revision of the specification as a page. `base` is the path back to the site root."""
     claims = json.loads(files["claims.json"])
     repos = json.loads(files["repos.json"])
@@ -965,7 +1095,8 @@ def page(files, revision, revisions, base="", release_document=None, live_result
         return f'{base}repo/{repo_slug(name)}.html' if repo_pages else None
 
     # 1. what is running now
-    running = running_html(release_document, live_result, base) if latest else ""
+    canary = canary if latest else None
+    running = running_html(release_document, live_result, base, canary) if latest else ""
     # 2. what can be checked, and what is taken on trust: three numbers, then the claims by subject
     tiles = "".join(f'<div class="col {level}"><div class="n">{sum(c["level"] == level for c in claims["claims"])}</div>'
                     f'<h3>{html.escape(LEVEL_HEADING[level])}</h3></div>' for level in spec.LEVELS)
@@ -1035,11 +1166,15 @@ def page(files, revision, revisions, base="", release_document=None, live_result
     past = "" if latest else (f'<div class="past">You are reading a past revision ({date(revision["at"])}). What is running now is on the '
                               f'<a href="{base}">latest revision</a>.</div>')
     markdown = page_markdown(files, revision, release_document if latest else None, live_result if latest else None,
-                             repo_releases if latest else None)
+                             repo_releases if latest else None, canary)
     step_running = ('<div class="step" id="running"><div><h2>What is running now</h2><p>For each model you can call: whether '
                     "Phala's machines that serve it run code Phala has accepted. Open a row for the evidence, down to the source of "
                     f'its images, and a check to hand to your agent.</p></div></div>{running}') if latest else ""
-    nav_links = (('<a href="#running">Running now</a>' if latest else '')
+    step_canary = ('<div class="step" id="canary"><div><h2>Canary requests</h2><p>Every hour a probe sends each model on '
+                   "Phala's machines a request that carries a decoy AWS key, as a customer would. Nobody who handles requests "
+                   "honestly uses a key found in one: a use means the request was read and kept somewhere on its way.</p></div></div>"
+                   + canary_html(canary, base)) if canary else ""
+    nav_links = (('<a href="#running">Running now</a>' if latest else '') + ('<a href="#canary">Canaries</a>' if canary else '')
                  + '<a href="#claims">Claims</a><a href="#changes">Changes</a><a href="#flows">How it works</a><a href="#repos">Repositories</a>')
     return f"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -1065,6 +1200,8 @@ An agent that cannot run commands is told to report nothing as passed.</p>
 <noscript><p>The copy buttons need a script. Without it, use <a href="page.md">page.md</a>.</p></noscript></section>
 
 {step_running}
+
+{step_canary}
 
 <div class="step" id="claims"><div><h2>What you can check, and what you must take on trust</h2>
 <p>{len(claims["claims"])} claims. Each says how far it can be checked; open a subject to read them with their evidence and steps.</p></div></div>
@@ -1189,7 +1326,7 @@ def repo_page(repo, files, release_document, repo_releases=None):
 """
 
 
-def build(out, models=None, live_path=None, revisions=None, root=ROOT, repo_releases_path=None):
+def build(out, models=None, live_path=None, revisions=None, root=ROOT, repo_releases_path=None, canary_path=None):
     """Write the site. `revisions` defaults to the git history of specification/."""
     claims, repos = spec.load()
     found = spec.problems(claims, repos) + flow.problems(json.loads((spec.SPEC / "flows.json").read_text()))
@@ -1203,6 +1340,9 @@ def build(out, models=None, live_path=None, revisions=None, root=ROOT, repo_rele
     release_document = releases(models) if models else None
     live_result = json.loads(Path(live_path).read_text()) if live_path else None
     repo_releases = json.loads(Path(repo_releases_path).read_text()) if repo_releases_path else None
+    canary = json.loads(Path(canary_path).read_text()) if canary_path else None
+    if canary and canary.get("schema") != "canary-summary/v1":
+        raise SystemExit(f"{canary_path}: not a canary-summary/v1 document")
     if repo_releases:
         public = {repo["repository"].lower() for found in repo_releases["inventory"].values() for repo in found}
         missing = [repo["repository"] for repo in repos["repos"] if repo["source"] == "public" and repo["repository"].lower() not in public]
@@ -1211,8 +1351,8 @@ def build(out, models=None, live_path=None, revisions=None, root=ROOT, repo_rele
 
     shown = revisions if current else [None] + revisions  # an uncommitted tree is listed before the history
     (out / "index.html").write_text(page(files, current, revisions, "", release_document, live_result, repo_pages=True,
-                                         repo_releases=repo_releases))
-    (out / "page.md").write_text(page_markdown(files, current, release_document, live_result, repo_releases))
+                                         repo_releases=repo_releases, canary=canary))
+    (out / "page.md").write_text(page_markdown(files, current, release_document, live_result, repo_releases, canary))
     for revision in shown[1:]:
         directory = out / "r" / revision["revision"]
         directory.mkdir(parents=True, exist_ok=True)
@@ -1244,6 +1384,8 @@ def build(out, models=None, live_path=None, revisions=None, root=ROOT, repo_rele
         (out / "live.json").write_text(json.dumps(live_result, indent=2, ensure_ascii=False) + "\n")
     if repo_releases:
         (out / "repo-releases.json").write_text(json.dumps(repo_releases, indent=2) + "\n")
+    if canary:
+        (out / "canary.json").write_text(json.dumps(canary, indent=2) + "\n")
     return sorted(path.name for path in out.iterdir())
 
 
@@ -1253,8 +1395,9 @@ def main(argv=None):
     parser.add_argument("--models", type=Path, help="clone of confidential-models, with tags")
     parser.add_argument("--live", type=Path, help="a live.json written by live.py")
     parser.add_argument("--repo-releases", type=Path, help="a repo-releases.json written by repo_releases.py")
+    parser.add_argument("--canary", type=Path, help="the canary system's public summary, canary.json")
     args = parser.parse_args(argv)
-    print(" ".join(build(args.out, args.models, args.live, repo_releases_path=args.repo_releases)))
+    print(" ".join(build(args.out, args.models, args.live, repo_releases_path=args.repo_releases, canary_path=args.canary)))
     return 0
 
 

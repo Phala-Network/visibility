@@ -27,6 +27,7 @@ jobs:
     permissions:
       contents: read
       attestations: read
+      id-token: write # only to read the canary summary as an AWS role; see the canary steps below
     outputs:
       compare: ${{ steps.compare.outputs.status }}
     steps:
@@ -63,15 +64,33 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: python3 tools/repo_releases.py --out repo-releases.json
 
+      # The canary summary is read as an AWS role that only this repository's main branch can assume, through GitHub's
+      # OIDC token: no AWS secret is stored here. The repository variables name the role, its Region and the object.
+      # Without them, or when the read fails, the site is built without the canary section.
+      - name: Assume the canary summary reader
+        id: canary-role
+        if: ${{ vars.CANARY_SUMMARY_ROLE != '' && github.ref == 'refs/heads/main' }}
+        continue-on-error: true
+        uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+        with:
+          role-to-assume: ${{ vars.CANARY_SUMMARY_ROLE }}
+          aws-region: ${{ vars.CANARY_SUMMARY_REGION }}
+
+      - name: Read the canary summary
+        if: ${{ steps.canary-role.outcome == 'success' }}
+        continue-on-error: true
+        env:
+          SUMMARY_URI: ${{ vars.CANARY_SUMMARY_URI }}
+        run: aws s3 cp "$SUMMARY_URI" canary.json
+
       - name: Build static site
         env:
           GH_TOKEN: ${{ github.token }}
-        run: >-
-          python3 tools/site.py
-          --out _site
-          --models confidential-models
-          --live live.json
-          --repo-releases repo-releases.json
+        run: |
+          canary=()
+          if [ -f canary.json ]; then canary=(--canary canary.json); fi
+          python3 tools/site.py --out _site --models confidential-models --live live.json \
+            --repo-releases repo-releases.json "${canary[@]}"
 
       - uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
 

@@ -508,3 +508,82 @@ class Markdown(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+CANARY = {"schema": "canary-summary/v1", "generated_at": "2026-12-20T05:07:40Z", "watching_since": "2026-12-14",
+          "selftest_seen_at": "2026-12-20T03:41:10Z",
+          "days": [{"day": f"2026-12-{day}", "probed": True, "selftest": day != 16, "used": False} for day in range(14, 21)],
+          "models": [{"model": "demo/model-1", "last_ok_at": "2026-12-20T05:07:12Z", "ok": True},
+                     {"model": "other/model", "last_ok_at": "2026-12-19T20:07:00Z", "ok": False}],
+          "not_covered": [{"model": "speech/model", "reason": "takes no text"}], "uses": []}
+
+
+class Canary(unittest.TestCase):
+    def used(self):
+        summary = json.loads(json.dumps(CANARY))
+        summary["uses"] = [{"model": "demo/model-1", "sent_on": "2026-12-18", "first_used_at": "2026-12-18T11:52:40Z", "calls": 214}]
+        summary["days"][4]["used"] = True
+        return summary
+
+    def section(self, summary):
+        page = site.page(site.working_files(), None, [], release_document=DOCUMENT, live_result=LIVE, canary=summary)
+        return page, page[page.index('id="canary"'):page.index('id="claims"')]
+
+    def test_the_section_leads_with_a_verdict_and_thirty_days(self):
+        _, section = self.section(CANARY)
+        self.assertIn('<p class="verdict ok">No decoy key has been used in the 7 days since 2026-12-14.</p>', section)
+        self.assertIn("each of the 2 models on Phala&#x27;s machines", section.replace("'", "&#x27;"))
+        self.assertIn('data-at="2026-12-20T03:41:10Z" data-stale="93600"', section)
+        cells = site.re.findall(r'<span class="(ok|bad|gap|none)" title="(\d{4}-\d\d-\d\d)', section)
+        self.assertEqual(len(cells), 30)
+        self.assertEqual(cells[-1], ("ok", "2026-12-20"))
+        self.assertEqual(dict((day, kind) for kind, day in cells)["2026-12-16"], "gap")  # no self-test that day
+        self.assertEqual(dict((day, kind) for kind, day in cells)["2026-12-13"], "none")  # before watching began
+        self.assertNotIn("Decoy keys that were used", section)
+
+    def test_only_what_is_wrong_is_listed(self):
+        _, section = self.section(CANARY)
+        attention = section[section.index("What needs attention"):]
+        self.assertIn("No request carrying a decoy key has reached <code>other/model</code> since 2026-12-19 20:07 UTC.", attention)
+        self.assertIn("Not covered yet, because they take no text: <code>speech/model</code>.", attention)
+        self.assertNotIn("demo/model-1", attention[:attention.index("</div>")])
+        fine = json.loads(json.dumps(CANARY))
+        fine["models"] = fine["models"][:1]
+        fine["not_covered"] = []
+        _, section = self.section(fine)
+        self.assertIn("Every model on Phala's machines that takes text is covered.", section)
+
+    def test_a_used_key_turns_the_verdict_and_is_listed(self):
+        page, section = self.section(self.used())
+        self.assertIn('<p class="verdict bad">A decoy key for <code>demo/model-1</code> was used on 2026-12-18.</p>', section)
+        self.assertIn('<span class="bad" title="2026-12-18', section)
+        self.assertIn("<td>2026-12-18 11:52 UTC</td><td><code>demo/model-1</code></td><td>2026-12-18</td><td>214</td>", section)
+        row = page[page.index('id="run-demo-model-1"'):page.index("</details>", page.index('id="run-demo-model-1"'))]
+        self.assertIn("A decoy key sent to this model on 2026-12-18 was used", row)
+        self.assertIn('<li class="bad"><h4>Canary requests</h4>', row)
+
+    def test_each_model_row_says_how_it_is_covered(self):
+        page, _ = self.section(CANARY)
+        row = page[page.index('id="run-demo-model-1"'):page.index("</details>", page.index('id="run-demo-model-1"'))]
+        self.assertIn('<li class="ok"><h4>Canary requests</h4><p>Every hour a request carrying a decoy AWS key reaches this model, '
+                      "the last at 2026-12-20 05:07 UTC. None of its keys has been used.</p>", row)
+        other = page[page.index('id="run-other-model"'):page.index("</details>", page.index('id="run-other-model"'))]
+        self.assertIn('<li class="part"><h4>Canary requests</h4>', other)
+
+    def test_without_a_summary_nothing_changes(self):
+        page = site.page(site.working_files(), None, [], release_document=DOCUMENT, live_result=LIVE)
+        self.assertNotIn('id="canary"', page)
+        self.assertNotIn("Canary requests</h4>", page)
+
+    def test_the_markdown_copy_and_the_build_carry_it(self):
+        markdown = site.page_markdown(site.working_files(), None, DOCUMENT, LIVE, canary=self.used())
+        self.assertLess(markdown.index("## Canary requests"), markdown.index("*The specification begins here.*"))
+        self.assertIn("| 2026-12-18T11:52:40Z | `demo/model-1` | 2026-12-18 | 214 |", markdown)
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "canary.json"
+            path.write_text(json.dumps(CANARY))
+            names = site.build(Path(tmp) / "out", revisions=[], canary_path=path)
+            self.assertIn("canary.json", names)
+            path.write_text(json.dumps(dict(CANARY, schema="other")))
+            with self.assertRaises(SystemExit):
+                site.build(Path(tmp) / "out2", revisions=[], canary_path=path)
