@@ -1037,7 +1037,7 @@ def model_html(entry, gateway, base, canary=None):
               "<code>python3 tools/render.py hash WORKLOAD</code> at the release tag.")]
     line = canary_model(canary, model)
     if line:
-        steps.append((line[0], "Canary requests", line[1], '<a href="#canary">Canary requests</a>, from Phala\'s canary system\'s summary.'))
+        steps.append((line[0], "Canary requests", line[1], '<a href="#canary">Canary requests</a>. This is Phala\'s own record (<a href="#contract-canary">claims</a>).'))
     for release in entry["releases"]:
         steps += release_steps(release)
     items = "".join(f'<li class="{dot}"><h4>{html.escape(title)}</h4><p>{text}</p><p class="how">Check: {how}</p></li>'

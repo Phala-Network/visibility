@@ -75,6 +75,7 @@ jobs:
         with:
           role-to-assume: ${{ vars.CANARY_SUMMARY_ROLE }}
           aws-region: ${{ vars.CANARY_SUMMARY_REGION }}
+          mask-aws-account-id: true # the role ARN names an account; keep it out of this public repository's logs
 
       - name: Read the canary summary
         if: ${{ steps.canary-role.outcome == 'success' }}
