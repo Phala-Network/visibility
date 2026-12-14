@@ -644,7 +644,7 @@ dialog h4{font-size:11.5px;letter-spacing:.06em;text-transform:uppercase;color:v
 .verdict{font-size:18px;font-weight:600;margin:0 0 6px;letter-spacing:-.01em}.verdict.ok{color:var(--ok)}.verdict.bad{color:var(--bad)}
 .days{display:grid;grid-template-columns:repeat(30,1fr);gap:3px;margin:14px 0 6px}.days span{height:24px;border-radius:3px}
 .days .ok,.days-key .ok{background:color-mix(in srgb,var(--ok) 75%,transparent)}.days .bad,.days-key .bad{background:var(--bad)}
-.days .gap,.days-key .gap{background:color-mix(in srgb,var(--warn) 60%,transparent)}.days .none,.days-key .none{border:1px dashed var(--line);background:transparent}
+.days .none,.days-key .none{background:color-mix(in srgb,var(--muted) 18%,transparent)}
 .days-key{display:flex;flex-wrap:wrap;gap:6px 16px;font-size:12.5px;color:var(--muted);margin:0}.days-key span{display:flex;align-items:center;gap:6px}
 .days-key i{display:inline-block;width:12px;height:12px;border-radius:2px}.days-key .days-span{margin-left:auto}
 .back{display:inline-block;margin:0 0 16px;text-decoration:none;font-size:14px;font-weight:500}
@@ -962,27 +962,25 @@ def canary_html(summary, base):
     for back in range(CANARY_DAYS - 1, -1, -1):
         day = (today - datetime.timedelta(days=back)).isoformat()
         entry = states.get(day)
-        if day < since.isoformat() or not entry:
-            kind, label = "none", "not watched yet"
-        elif entry["used"]:
+        if entry and entry["used"]:
             kind, label = "bad", "a decoy key was used"
-        elif not entry["probed"] or not entry["selftest"]:
-            kind, label = "gap", "probe or self-test missing"
+        elif entry and entry["probed"]:
+            kind, label = "ok", "watched, no decoy key used"
         else:
-            kind, label = "ok", "probed, alarm proven, no key used"
+            kind, label = "none", "not watched"
         cells.append(f'<span class="{kind}" title="{day}: {label}"></span>')
     strip = (f'<div class="days" role="img" aria-label="The last {CANARY_DAYS} days, one cell each">{"".join(cells)}</div>'
-             f'<p class="days-key"><span><i class="ok"></i>no key used</span><span><i class="bad"></i>a key was used</span>'
-             f'<span><i class="gap"></i>probe or self-test missing</span><span><i class="none"></i>not watched yet</span>'
-             f'<span class="days-span">{CANARY_DAYS} days to {today.isoformat()}</span></p>')
-    wrong = [f"No request carrying a decoy key has reached {code(entry['model'])}"
-             + (f" since {utc_text(entry['last_ok_at'])}." if entry.get("last_ok_at") else " yet.")
-             for entry in models if not entry["ok"]]
+             f'<p class="days-key"><span><i class="ok"></i>watched, no key used</span><span><i class="bad"></i>a key was used</span>'
+             f'<span><i class="none"></i>not watched</span><span class="days-span">{CANARY_DAYS} days to {today.isoformat()}</span></p>')
+    reached = [entry for entry in models if entry["ok"]]
+    lines = [f"{len(reached)} of the {len(models)} models on Phala's machines that take text received a decoy within the last hours."
+             if len(reached) < len(models) else f"All {len(models)} models on Phala's machines that take text receive a decoy every hour."]
+    lines += [f"Not reached recently: {code(entry['model'])}" + (f", last at {utc_text(entry['last_ok_at'])}." if entry.get("last_ok_at") else ".")
+              for entry in models if not entry["ok"]]
     uncovered = summary.get("not_covered", [])
     if uncovered:
-        wrong.append("Not covered yet, because they take no text: " + ", ".join(code(entry["model"]) for entry in uncovered) + ".")
-    exceptions = ("<ul>" + "".join(f"<li>{line}</li>" for line in wrong) + "</ul>") if wrong else (
-        "<p>Every model on Phala's machines that takes text is covered.</p>")
+        lines.append("Not covered yet, because they take no text: " + ", ".join(code(entry["model"]) for entry in uncovered) + ".")
+    exceptions = "".join(f"<p>{line}</p>" for line in lines)
     rows = "".join(f'<tr><td>{utc_text(use["first_used_at"])}</td><td>{code(use["model"])}</td><td>{html.escape(use["sent_on"])}</td>'
                    f'<td>{use["calls"]}</td></tr>' for use in reversed(uses))
     used = (f'<div class="card"><h3 class="card-title">Decoy keys that were used</h3><p class="note">Each key travels only in the '
@@ -991,7 +989,7 @@ def canary_html(summary, base):
             ) if uses else ""
     return (f'<div class="card canary">{verdict}<p class="note">Every hour each of the {len(models)} models on Phala\'s machines '
             f'that take text gets a request carrying a decoy AWS key.</p>{proof}{strip}</div>'
-            f'<div class="card"><h3 class="card-title">What needs attention</h3>{exceptions}</div>{used}'
+            f'<div class="card"><h3 class="card-title">Coverage</h3>{exceptions}</div>{used}'
             '<p class="note">What this does not show: a canary samples, so no use does not mean nothing leaked; it catches '
             "whoever tries a key, not whoever only reads; and it is Phala's own record, which you cannot check from here "
             f'(<a href="#contract-canary">claims</a>). To check without trusting us, put a decoy key of your own in your '

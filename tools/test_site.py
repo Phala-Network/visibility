@@ -534,24 +534,27 @@ class Canary(unittest.TestCase):
         self.assertIn('<p class="verdict ok">No decoy key has been used in the 7 days since 2026-12-14.</p>', section)
         self.assertIn("each of the 2 models on Phala&#x27;s machines", section.replace("'", "&#x27;"))
         self.assertIn('data-at="2026-12-20T03:41:10Z" data-stale="93600"', section)
-        cells = site.re.findall(r'<span class="(ok|bad|gap|none)" title="(\d{4}-\d\d-\d\d)', section)
+        cells = site.re.findall(r'<span class="(ok|bad|none)" title="(\d{4}-\d\d-\d\d)', section)
         self.assertEqual(len(cells), 30)
+        kinds = {day: kind for kind, day in cells}
         self.assertEqual(cells[-1], ("ok", "2026-12-20"))
-        self.assertEqual(dict((day, kind) for kind, day in cells)["2026-12-16"], "gap")  # no self-test that day
-        self.assertEqual(dict((day, kind) for kind, day in cells)["2026-12-13"], "none")  # before watching began
+        self.assertEqual(kinds["2026-12-16"], "ok")  # a day without a self-test is still a watched day
+        self.assertEqual(kinds["2026-12-13"], "none")  # before watching began
+        self.assertNotIn("gap", section)
         self.assertNotIn("Decoy keys that were used", section)
 
-    def test_only_what_is_wrong_is_listed(self):
+    def test_coverage_says_what_is_watched_first_then_what_is_not(self):
         _, section = self.section(CANARY)
-        attention = section[section.index("What needs attention"):]
-        self.assertIn("No request carrying a decoy key has reached <code>other/model</code> since 2026-12-19 20:07 UTC.", attention)
-        self.assertIn("Not covered yet, because they take no text: <code>speech/model</code>.", attention)
-        self.assertNotIn("demo/model-1", attention[:attention.index("</div>")])
+        coverage = section[section.index(">Coverage<"):]
+        self.assertIn("1 of the 2 models on Phala&#x27;s machines that take text received a decoy within the last hours.",
+                      coverage.replace("'", "&#x27;"))
+        self.assertIn("Not reached recently: <code>other/model</code>, last at 2026-12-19 20:07 UTC.", coverage)
+        self.assertIn("Not covered yet, because they take no text: <code>speech/model</code>.", coverage)
         fine = json.loads(json.dumps(CANARY))
         fine["models"] = fine["models"][:1]
         fine["not_covered"] = []
         _, section = self.section(fine)
-        self.assertIn("Every model on Phala's machines that takes text is covered.", section)
+        self.assertIn("All 1 models on Phala's machines that take text receive a decoy every hour.", section)
 
     def test_a_used_key_turns_the_verdict_and_is_listed(self):
         page, section = self.section(self.used())
