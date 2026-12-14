@@ -532,7 +532,6 @@ class Canary(unittest.TestCase):
     def test_the_section_leads_with_a_verdict_and_thirty_days(self):
         _, section = self.section(CANARY)
         self.assertIn('<p class="verdict ok">No decoy key has been used in the 7 days since 2026-12-14.</p>', section)
-        self.assertIn("each of the 2 models on Phala&#x27;s machines", section.replace("'", "&#x27;"))
         self.assertIn('data-at="2026-12-20T03:41:10Z" data-stale="93600"', section)
         cells = site.re.findall(r'<span class="(ok|bad|none)" title="(\d{4}-\d\d-\d\d)', section)
         self.assertEqual(len(cells), 30)

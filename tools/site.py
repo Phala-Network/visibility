@@ -987,8 +987,7 @@ def canary_html(summary, base):
             'requests of one model on one day, so a use says which requests were read.</p><div class="scroll"><table><thead><tr>'
             f'<th>First used</th><th>Model</th><th>Sent on</th><th>Calls</th></tr></thead><tbody>{rows}</tbody></table></div></div>'
             ) if uses else ""
-    return (f'<div class="card canary">{verdict}<p class="note">Every hour each of the {len(models)} models on Phala\'s machines '
-            f'that take text gets a request carrying a decoy AWS key.</p>{proof}{strip}</div>'
+    return (f'<div class="card canary">{verdict}{proof}{strip}</div>'
             f'<div class="card"><h3 class="card-title">Coverage</h3>{exceptions}</div>{used}'
             '<p class="note">What this does not show: a canary samples, so no use does not mean nothing leaked; it catches '
             "whoever tries a key, not whoever only reads; and it is Phala's own record, which you cannot check from here "
