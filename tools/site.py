@@ -848,7 +848,8 @@ def release_steps(release):
         attested += bool(built)
         source = (f'built by {code(built["repository"])} at {code(built["ref"].removeprefix("refs/tags/"))}, attested' if built
                   else "third party: pinned by digest only")
-        rows.append(f'<tr><td>{code(image["repository"] + ":" + image["tag"])}</td><td><code class="hash" title="{html.escape(image["digest"])}">{html.escape(image["digest"][7:19])}</code></td><td>{source}</td></tr>')
+        name = image["repository"] + (f':{image["tag"]}' if image["tag"] else "")
+        rows.append(f'<tr><td>{code(name)}</td><td><code class="hash" title="{html.escape(image["digest"])}">{html.escape(image["digest"][7:19])}</code></td><td>{source}</td></tr>')
     steps.append(("ok", "Its images are pinned by digest",
                   f"{attested} of {len(release['images'])} also carry a verified build attestation, which names the source they were built from. "
                   f'The rest are third-party images.<div class="scroll"><table><thead><tr><th>Image</th><th>Digest</th><th>Provenance</th></tr></thead><tbody>{"".join(rows)}</tbody></table></div>',
