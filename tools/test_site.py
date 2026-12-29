@@ -311,6 +311,15 @@ class Models(unittest.TestCase):
         self.assertIn("org/model", row)
         self.assertIn("https://example.com/releases/download/demo/2026-12-02/weights.minilm.sha256", row)
 
+    def test_an_image_pinned_without_a_tag_shows_its_name_and_digest(self):
+        release = json.loads(json.dumps(RELEASE))
+        release.update(workload="demo", accepted_sequence=3)
+        release["images"][0]["tag"] = None
+        images = site.release_steps(release)[1][2]
+        self.assertIn("<code>ghcr.io/us/engine</code>", images)
+        self.assertIn("e" * 12, images)
+        self.assertIn("<code>docker.io/library/plain:3</code>", images)
+
     def test_two_machines_on_two_accepted_releases_show_both(self):
         live = json.loads(json.dumps(LIVE))
         live["models"][0]["sessions"].append(machine("two.example.com", "accepted", "5" * 64, "demo/2026-12-02", ONE))
